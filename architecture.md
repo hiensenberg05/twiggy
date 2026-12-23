@@ -185,6 +185,12 @@ Initial tools:
 7. `track_order`
 8. `cancel_order`
 
+Additional extension tools (keeping business logic strictly in backend services):
+
+9. `get_recommendations` — deterministic guardrail-safe scorer (past orders, cart pairings, time-of-day, ETA, honest refusal reasons).
+10. `update_cart_item` — update quantity of an existing cart item (`0` removes).
+11. `remove_from_cart` — remove an item from the cart for swaps.
+
 Responsibilities:
 
 * Typed tool schemas.

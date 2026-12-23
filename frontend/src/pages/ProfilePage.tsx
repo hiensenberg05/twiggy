@@ -1,0 +1,483 @@
+import React, { useState } from 'react';
+import {
+  Check,
+  Copy,
+  KeyRound,
+  Plus,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import type { Allergen, DietType, McpToken, UserProfile } from '../types';
+import { ALL_ALLERGENS, ALL_DIETS, CITIES } from '../lib/data';
+
+interface ProfilePageProps {
+  profile: UserProfile;
+  tokens: McpToken[];
+  onSaveProfile: (next: UserProfile) => void;
+  onAuth: (mode: 'signup' | 'login', creds: { name: string; email: string; password: string }) => Promise<void>;
+  onCreateToken: (label: string) => Promise<{ token: McpToken; rawSecret: string }>;
+  onRevokeToken: (id: string) => Promise<void>;
+}
+
+export const ProfilePage: React.FC<ProfilePageProps> = ({
+  profile,
+  tokens,
+  onSaveProfile,
+  onAuth,
+  onCreateToken,
+  onRevokeToken,
+}) => {
+  const [tab, setTab] = useState<'preferences' | 'signup' | 'login' | 'mcp'>('preferences');
+  const [draft, setDraft] = useState<UserProfile>(profile);
+  const [savedToast, setSavedToast] = useState(false);
+
+  // Auth form fields
+  const [authName, setAuthName] = useState('');
+  const [authEmail, setAuthEmail] = useState(profile.email || '');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+
+  // MCP Token Generator state
+  const [tokenLabel, setTokenLabel] = useState('Claude Desktop');
+  const [justCreatedRaw, setJustCreatedRaw] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [endpointUrl, setEndpointUrl] = useState('http://127.0.0.1:8001/mcp/');
+  const [creatingToken, setCreatingToken] = useState(false);
+
+  const toggleAllergen = (a: Allergen) => {
+    setDraft((prev) => ({
+      ...prev,
+      allergens: prev.allergens.includes(a)
+        ? prev.allergens.filter((x) => x !== a)
+        : [...prev.allergens, a],
+    }));
+  };
+
+  const handleSavePreferences = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSaveProfile(draft);
+    setSavedToast(true);
+    setTimeout(() => setSavedToast(false), 2000);
+  };
+
+  const handleAuthSubmit = async (e: React.FormEvent, mode: 'signup' | 'login') => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      await onAuth(mode, {
+        name: authName.trim() || draft.name || 'Foodie',
+        email: authEmail.trim(),
+        password: authPassword,
+      });
+      setAuthPassword('');
+      setTab('preferences');
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 2000);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGenerateToken = async () => {
+    setCreatingToken(true);
+    try {
+      const label = tokenLabel.trim() || 'External MCP Client';
+      const { rawSecret } = await onCreateToken(label);
+      setJustCreatedRaw(rawSecret);
+    } finally {
+      setCreatingToken(false);
+    }
+  };
+
+  const copyText = (key: string, text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const activeTokenPreview = justCreatedRaw || 'twg_live_<YOUR_GENERATED_TOKEN>';
+  const claudeConfig = JSON.stringify(
+    {
+      mcpServers: {
+        'twiggy-genie': {
+          url: endpointUrl,
+          headers: {
+            Authorization: `Bearer ${activeTokenPreview}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  return (
+    <div className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 py-10 space-y-6">
+      {/* Header + Tabs (matching mockup 8) */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-white">
+            Your Twiggy Genie Account
+          </h1>
+          <p className="text-xs sm:text-sm text-zinc-400 mt-1">
+            Set your dietary preferences, default budget, and connect external AI clients over MCP.
+          </p>
+        </div>
+
+        <div className="inline-flex p-1 rounded-full bg-[#16161b] border border-[#26262e] shrink-0 self-start">
+          {(
+            [
+              { id: 'preferences', label: 'Preferences' },
+              { id: 'mcp', label: 'MCP API' },
+              { id: 'signup', label: 'Sign up' },
+              { id: 'login', label: 'Log in' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                tab === t.id
+                  ? 'bg-[#f0264c] text-white'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Preferences Tab */}
+      {tab === 'preferences' && (
+        <form
+          onSubmit={handleSavePreferences}
+          className="rounded-3xl bg-[#141418] border border-[#24242d] p-6 sm:p-8 space-y-6"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-zinc-300">City</label>
+              <select
+                value={draft.city}
+                onChange={(e) => setDraft({ ...draft, city: e.target.value })}
+                className="w-full px-4 py-2.5 rounded-xl bg-[#0e0e12] border border-[#282832] text-sm text-white outline-none focus:border-[#f0264c]"
+              >
+                {CITIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-zinc-300">
+                Default Spending Budget per Meal (INR)
+              </label>
+              <input
+                type="number"
+                min={100}
+                max={10000}
+                value={draft.budget}
+                onChange={(e) => setDraft({ ...draft, budget: Number(e.target.value) || 350 })}
+                className="w-full px-4 py-2.5 rounded-xl bg-[#0e0e12] border border-[#282832] text-sm text-white outline-none focus:border-[#f0264c]"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-zinc-300">Delivery Address</label>
+            <input
+              value={draft.address}
+              onChange={(e) => setDraft({ ...draft, address: e.target.value })}
+              placeholder="Flat 402, Palm Grove Residency, Indiranagar..."
+              className="w-full px-4 py-2.5 rounded-xl bg-[#0e0e12] border border-[#282832] text-sm text-white outline-none focus:border-[#f0264c]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-1">
+            {/* Dietary Preference (all 4) */}
+            <div className="space-y-2.5">
+              <label className="text-xs font-semibold text-zinc-300">Dietary Preference</label>
+              <div className="flex flex-wrap gap-2">
+                {ALL_DIETS.map((d) => {
+                  const active = draft.diet === d.id;
+                  return (
+                    <button
+                      type="button"
+                      key={d.id}
+                      onClick={() => setDraft({ ...draft, diet: d.id as DietType })}
+                      className={`px-3.5 py-2 rounded-full border text-xs font-medium flex items-center gap-2 transition-colors ${
+                        active
+                          ? 'bg-[#f0264c]/12 border-[#f0264c] text-white'
+                          : 'bg-[#1a1a21] border-[#2a2a34] text-zinc-300 hover:border-zinc-500'
+                      }`}
+                    >
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full border ${
+                          active ? 'bg-[#f0264c] border-[#f0264c]' : 'border-zinc-500'
+                        }`}
+                      />
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Allergens (all 7) */}
+            <div className="space-y-2.5">
+              <label className="text-xs font-semibold text-zinc-300">Allergens to Avoid</label>
+              <div className="flex flex-wrap gap-2">
+                {ALL_ALLERGENS.map((a) => {
+                  const active = draft.allergens.includes(a.id);
+                  return (
+                    <button
+                      type="button"
+                      key={a.id}
+                      onClick={() => toggleAllergen(a.id)}
+                      className={`px-3.5 py-2 rounded-full border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                        active
+                          ? 'bg-[#f0264c]/12 border-[#f0264c] text-white'
+                          : 'bg-[#1a1a21] border-[#2a2a34] text-zinc-300 hover:border-zinc-500'
+                      }`}
+                    >
+                      {active && <Check className="w-3 h-3 text-[#f0264c]" />}
+                      {a.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between pt-4 border-t border-[#22222a]">
+            <span className="text-xs text-emerald-400">
+              {savedToast ? '✓ Preferences saved locally.' : ''}
+            </span>
+            <button
+              type="submit"
+              className="px-6 py-2.5 rounded-full bg-[#f0264c] hover:bg-[#d91d41] text-sm font-semibold text-white transition-colors"
+            >
+              Save Preferences
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* MCP / API Token Generator Tab */}
+      {tab === 'mcp' && (
+        <div className="rounded-3xl bg-[#141418] border border-[#24242d] p-6 sm:p-8 space-y-6">
+          <div className="flex items-start gap-3">
+            <span className="w-10 h-10 rounded-2xl bg-[#f0264c]/15 flex items-center justify-center shrink-0">
+              <KeyRound className="w-5 h-5 text-[#f0264c]" />
+            </span>
+            <div>
+              <h2 className="font-display text-xl font-bold text-white">
+                External AI &amp; MCP Connection
+              </h2>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Generate a personal bearer token to connect Twiggy Genie&apos;s{' '}
+                <code className="text-zinc-200">/mcp</code> endpoint with{' '}
+                <strong className="text-white">Claude Desktop</strong>,{' '}
+                <strong className="text-white">Antigravity</strong>,{' '}
+                <strong className="text-white">Cursor</strong>, or MCP Inspector.
+              </p>
+            </div>
+          </div>
+
+          {/* Endpoint URL + Generate Token */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+            <div className="sm:col-span-5 space-y-1.5">
+              <label className="text-xs font-semibold text-zinc-300">MCP Endpoint URL</label>
+              <input
+                value={endpointUrl}
+                onChange={(e) => setEndpointUrl(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0e0e12] border border-[#282832] text-xs font-mono text-zinc-200 outline-none focus:border-[#f0264c]"
+              />
+            </div>
+            <div className="sm:col-span-4 space-y-1.5">
+              <label className="text-xs font-semibold text-zinc-300">Token Label</label>
+              <input
+                value={tokenLabel}
+                onChange={(e) => setTokenLabel(e.target.value)}
+                placeholder="e.g. Claude Desktop"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0e0e12] border border-[#282832] text-xs text-white outline-none focus:border-[#f0264c]"
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <button
+                disabled={creatingToken}
+                onClick={handleGenerateToken}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#f0264c] hover:bg-[#d91d41] disabled:opacity-50 text-xs font-semibold text-white transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {creatingToken ? 'Generating...' : 'Generate Token'}
+              </button>
+            </div>
+          </div>
+
+          {/* Newly created raw token (shown once) */}
+          {justCreatedRaw && (
+            <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4" />
+                  Copy your new MCP bearer token (shown once)
+                </p>
+                <button
+                  onClick={() => copyText('raw', justCreatedRaw)}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-500/20 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                >
+                  {copiedKey === 'raw' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copiedKey === 'raw' ? 'Copied' : 'Copy Token'}
+                </button>
+              </div>
+              <code className="block text-xs font-mono text-white break-all bg-black/40 rounded-xl px-3 py-2">
+                {justCreatedRaw}
+              </code>
+            </div>
+          )}
+
+          {/* Copyable MCP Config JSON */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-zinc-300">
+                Claude Desktop / Antigravity / Cursor Config (Streamable HTTP)
+              </label>
+              <button
+                onClick={() => copyText('cfg', claudeConfig)}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#1d1d24] border border-[#2f2f3a] text-[11px] font-semibold text-zinc-200 hover:bg-[#25252f]"
+              >
+                {copiedKey === 'cfg' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                {copiedKey === 'cfg' ? 'Copied JSON' : 'Copy Config'}
+              </button>
+            </div>
+            <pre className="rounded-2xl bg-[#0c0c0f] border border-[#24242d] p-4 text-xs font-mono text-zinc-300 overflow-x-auto">
+              {claudeConfig}
+            </pre>
+            <p className="text-[11px] text-zinc-500">
+              Connected to live FastAPI backend: <code className="text-zinc-300">POST /api/auth/mcp-token</code> stores only SHA-256 hashed metadata in Neon PostgreSQL (<code className="text-zinc-300">api_tokens</code>).
+            </p>
+          </div>
+
+          {/* Active tokens list */}
+          <div className="space-y-2.5 pt-2 border-t border-[#22222a]">
+            <h3 className="text-xs font-semibold text-zinc-300">Your Generated Tokens</h3>
+            {tokens.length === 0 ? (
+              <p className="text-xs text-zinc-500">No tokens created yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {tokens.map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#1a1a21] border border-[#282832]"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white flex items-center gap-2">
+                        {t.label}
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            t.revoked
+                              ? 'bg-rose-500/15 text-rose-400'
+                              : 'bg-emerald-500/15 text-emerald-400'
+                          }`}
+                        >
+                          {t.revoked ? 'Revoked' : 'Active'}
+                        </span>
+                      </p>
+                      <p className="text-[11px] font-mono text-zinc-400 mt-0.5">
+                        {t.prefix}•••••••• · Created {new Date(t.createdAt).toLocaleDateString()}
+                      </p>
+                    </div>
+                    {!t.revoked && (
+                      <button
+                        onClick={() => onRevokeToken(t.id)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-rose-500/10 hover:bg-rose-500/20 text-[11px] font-semibold text-rose-300"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Revoke
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Sign Up / Log In tabs */}
+      {(tab === 'signup' || tab === 'login') && (
+        <form
+          onSubmit={(e) => handleAuthSubmit(e, tab)}
+          className="rounded-3xl bg-[#141418] border border-[#24242d] p-6 sm:p-8 space-y-5 max-w-lg"
+        >
+          <div>
+            <h2 className="font-display text-xl font-bold text-white">
+              {tab === 'signup' ? 'Create your Twiggy Genie account' : 'Welcome back'}
+            </h2>
+            <p className="text-xs text-zinc-400 mt-1">
+              Connected to live FastAPI backend (Argon2id + JWT stored in Neon PostgreSQL).
+            </p>
+          </div>
+
+          {authError && (
+            <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-3.5 py-2 text-xs text-rose-300">
+              {authError}
+            </div>
+          )}
+
+          {tab === 'signup' && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-zinc-300">Full Name</label>
+              <input
+                required
+                value={authName}
+                onChange={(e) => setAuthName(e.target.value)}
+                placeholder="Aarav Mehta"
+                className="w-full px-4 py-2.5 rounded-xl bg-[#0e0e12] border border-[#282832] text-sm text-white outline-none focus:border-[#f0264c]"
+              />
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-zinc-300">Email</label>
+            <input
+              required
+              type="email"
+              value={authEmail}
+              onChange={(e) => setAuthEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="w-full px-4 py-2.5 rounded-xl bg-[#0e0e12] border border-[#282832] text-sm text-white outline-none focus:border-[#f0264c]"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-zinc-300">Password</label>
+            <input
+              required
+              type="password"
+              value={authPassword}
+              onChange={(e) => setAuthPassword(e.target.value)}
+              placeholder="••••••••"
+              className="w-full px-4 py-2.5 rounded-xl bg-[#0e0e12] border border-[#282832] text-sm text-white outline-none focus:border-[#f0264c]"
+            />
+          </div>
+
+          <button
+            disabled={authBusy}
+            type="submit"
+            className="w-full py-3 rounded-full bg-[#f0264c] hover:bg-[#d91d41] disabled:opacity-50 text-sm font-semibold text-white transition-colors"
+          >
+            {authBusy ? 'Please wait...' : tab === 'signup' ? 'Create Account' : 'Log In'}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+};

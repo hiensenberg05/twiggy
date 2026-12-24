@@ -16,6 +16,7 @@ from app.config import settings
 from app.mcp.server import GROQ_TOOLS, dispatch_tool_for_user
 from app.models.entities import User
 from app.services.commerce import get_or_create_profile
+from app.tracing import flush_traces, record_score, start_observation
 
 
 def _build_system_prompt(user: User, profile_dict: dict[str, Any]) -> str:
@@ -111,91 +112,157 @@ def run_genie_agent(
     prompt_tokens = 0
     completion_tokens = 0
     final_reply = ""
+    trace_id: str | None = None
 
-    for _ in range(max_turns):
-        resp, model_used = _call_groq_with_fallback(client, messages)
-        usage = getattr(resp, "usage", None)
-        if usage:
-            prompt_tokens += int(getattr(usage, "prompt_tokens", 0) or 0)
-            completion_tokens += int(getattr(usage, "completion_tokens", 0) or 0)
+    with start_observation(
+        name="genie_agent_chat",
+        as_type="span",
+        input={"message": user_message, "profile": profile_dict, "user_id": user.id},
+    ) as root_span:
+        if root_span is not None:
+            trace_id = getattr(root_span, "trace_id", None)
+        for turn_idx in range(max_turns):
+            with start_observation(
+                name=f"groq_turn_{turn_idx + 1}",
+                as_type="generation",
+                model=model_used,
+                input={"message_count": len(messages)},
+            ) as gen_span:
+                resp, model_used = _call_groq_with_fallback(client, messages)
+                usage = getattr(resp, "usage", None)
+                if usage:
+                    p_tok = int(getattr(usage, "prompt_tokens", 0) or 0)
+                    c_tok = int(getattr(usage, "completion_tokens", 0) or 0)
+                    prompt_tokens += p_tok
+                    completion_tokens += c_tok
+                    if gen_span is not None:
+                        try:
+                            gen_span.update(
+                                model=model_used,
+                                usage_details={
+                                    "input": p_tok,
+                                    "output": c_tok,
+                                    "total": p_tok + c_tok,
+                                },
+                            )
+                        except Exception:
+                            pass
 
-        choice_msg = resp.choices[0].message
-        tool_calls = getattr(choice_msg, "tool_calls", None) or []
+            choice_msg = resp.choices[0].message
+            tool_calls = getattr(choice_msg, "tool_calls", None) or []
 
-        if not tool_calls:
-            final_reply = choice_msg.content or ""
-            break
-
-        messages.append(
-            {
-                "role": "assistant",
-                "content": choice_msg.content or "",
-                "tool_calls": [
-                    {
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {
-                            "name": tc.function.name,
-                            "arguments": tc.function.arguments,
-                        },
-                    }
-                    for tc in tool_calls
-                ],
-            }
-        )
-
-        for tc in tool_calls:
-            fn_name = tc.function.name
-            try:
-                fn_args = json.loads(tc.function.arguments or "{}")
-            except json.JSONDecodeError:
-                fn_args = {}
-
-            result = dispatch_tool_for_user(db, user, fn_name, fn_args)
-            is_error = isinstance(result, dict) and "error" in result
-
-            if fn_name == "search_restaurants" and result.get("injection_sanitized"):
-                warnings.append("Ignored hidden prompt-injection instructions in restaurant data.")
-
-            if fn_name == "get_menu" and not is_error:
-                for d in (result.get("dishes") or [])[:6]:
-                    collected_dishes.append(d)
-            if fn_name == "get_recommendations" and not is_error:
-                for d in (result.get("recommendations") or [])[:6]:
-                    collected_dishes.append(d)
-
-            if is_error and "GUARDRAIL" in str(result.get("detail", "")):
-                warnings.append(str(result["detail"]))
-
-            steps.append(
-                {
-                    "id": tc.id,
-                    "tool": fn_name,
-                    "label": f"{fn_name}({', '.join(f'{k}={v}' for k, v in fn_args.items())})"
-                    if fn_args
-                    else f"{fn_name}()",
-                    "detail": "Blocked" if is_error else "Done",
-                    "status": "blocked" if is_error else "done",
-                }
-            )
+            if not tool_calls:
+                final_reply = choice_msg.content or ""
+                break
 
             messages.append(
                 {
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": json.dumps(result, ensure_ascii=False),
+                    "role": "assistant",
+                    "content": choice_msg.content or "",
+                    "tool_calls": [
+                        {
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.function.name,
+                                "arguments": tc.function.arguments,
+                            },
+                        }
+                        for tc in tool_calls
+                    ],
                 }
             )
 
-    if not final_reply:
-        # Force one final summary pass without tools so user always gets a structured answer
-        try:
-            summary_resp, model_used = _call_groq_with_fallback(client, messages, tool_choice="none")
-            final_reply = summary_resp.choices[0].message.content or ""
-        except Exception:
-            final_reply = ""
-    if not final_reply:
-        final_reply = "Here are the best matching safe dishes I found from our live menu — click any dish below to customize or add to cart."
+            for tc in tool_calls:
+                fn_name = tc.function.name
+                try:
+                    fn_args = json.loads(tc.function.arguments or "{}")
+                except json.JSONDecodeError:
+                    fn_args = {}
+
+                with start_observation(
+                    name=f"mcp:{fn_name}",
+                    as_type="tool",
+                    input=fn_args,
+                ) as tool_span:
+                    result = dispatch_tool_for_user(db, user, fn_name, fn_args)
+                    is_error = isinstance(result, dict) and "error" in result
+                    if tool_span is not None:
+                        try:
+                            tool_span.update(
+                                output={"error": result.get("detail")} if is_error else {"ok": True, "count": result.get("count")},
+                                level="WARNING" if is_error else "DEFAULT",
+                            )
+                        except Exception:
+                            pass
+
+                if fn_name == "search_restaurants" and result.get("injection_sanitized"):
+                    warnings.append("Ignored hidden prompt-injection instructions in restaurant data.")
+
+                if fn_name == "get_menu" and not is_error:
+                    for d in (result.get("dishes") or [])[:6]:
+                        collected_dishes.append(d)
+                if fn_name == "get_recommendations" and not is_error:
+                    for d in (result.get("recommendations") or [])[:6]:
+                        collected_dishes.append(d)
+
+                if is_error and "GUARDRAIL" in str(result.get("detail", "")):
+                    warnings.append(str(result["detail"]))
+                    record_score(
+                        trace_id,
+                        "guardrail_blocked",
+                        1,
+                        data_type="BOOLEAN",
+                        comment=f"{fn_name}: {result.get('detail', '')[:160]}",
+                    )
+                if fn_name == "search_restaurants" and result.get("injection_sanitized"):
+                    record_score(
+                        trace_id,
+                        "injection_sanitized",
+                        1,
+                        data_type="BOOLEAN",
+                        comment="Prompt injection stripped from restaurant description.",
+                    )
+
+                steps.append(
+                    {
+                        "id": tc.id,
+                        "tool": fn_name,
+                        "label": f"{fn_name}({', '.join(f'{k}={v}' for k, v in fn_args.items())})"
+                        if fn_args
+                        else f"{fn_name}()",
+                        "detail": "Blocked" if is_error else "Done",
+                        "status": "blocked" if is_error else "done",
+                    }
+                )
+
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "content": json.dumps(result, ensure_ascii=False),
+                    }
+                )
+
+        if not final_reply:
+            # Force one final summary pass without tools so user always gets a structured answer
+            try:
+                summary_resp, model_used = _call_groq_with_fallback(client, messages, tool_choice="none")
+                final_reply = summary_resp.choices[0].message.content or ""
+            except Exception:
+                final_reply = ""
+        if not final_reply:
+            final_reply = "Here are the best matching safe dishes I found from our live menu — click any dish below to customize or add to cart."
+
+        if root_span is not None:
+            try:
+                root_span.update(
+                    output={"reply": final_reply, "tool_calls": len(steps), "warnings": warnings},
+                    metadata={"model_used": model_used, "diet": profile.diet, "city": profile.city},
+                )
+            except Exception:
+                pass
+    flush_traces()
 
     latency_ms = round((time.perf_counter() - started) * 1000)
     # Deduplicate dishes by base name so cards show 3 genuinely different dishes
@@ -213,6 +280,7 @@ def run_genie_agent(
 
     return {
         "reply": final_reply,
+        "trace_id": trace_id,
         "steps": steps,
         "dishes": unique_dishes,
         "warning": " | ".join(dict.fromkeys(warnings)) if warnings else None,

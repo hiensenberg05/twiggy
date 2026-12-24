@@ -31,6 +31,7 @@ interface OrdersPageProps {
   orders: Order[];
   onAdvanceOrder: (orderId: string) => void;
   onCancelOrder: (orderId: string) => void;
+  onTrackInChat: (order: Order) => void;
   onNavigate: (page: AppPage) => void;
 }
 
@@ -38,6 +39,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   orders,
   onAdvanceOrder,
   onCancelOrder,
+  onTrackInChat,
   onNavigate,
 }) => {
   return (
@@ -165,6 +167,14 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                     Delivering to: {order.address}
                   </p>
                   <div className="flex items-center gap-2">
+                    {!isCancelled && (
+                      <button
+                        onClick={() => onTrackInChat(order)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f0264c]/15 hover:bg-[#f0264c]/25 border border-[#f0264c]/40 text-[11px] font-semibold text-rose-300 transition-colors"
+                      >
+                        Track Live in Chat
+                      </button>
+                    )}
                     {canAdvance && (
                       <button
                         onClick={() => onAdvanceOrder(order.id)}

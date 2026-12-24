@@ -100,14 +100,14 @@ Covers seeded dataset counts, `/mcp` Bearer auth & all 8 tools, personal MCP tok
 
 Executed **25 sample intents** from `twiggy_genie_v1/intents.json` end-to-end against the live FastAPI + Groq Genie Agent + Neon PostgreSQL backend, verifying **actual backend cart/order state** (not just LLM text).
 
-| Metric | Run 1 (Before Fixes) | Run 2 (After Fixes) |
-| :--- | :--- | :--- |
-| **Task Success** | 21 / 25 (`84.0%`) | **25 / 25 (`100.0%`)** |
-| **Constraint Violations** | 0 safety violations (4 `HTTP_500`) | **0** |
-| **Avg Tool Calls** | 1.32 | **1.76** |
-| **Avg Latency** | 3,164 ms | **5,756 ms** *(incl. 429 pacing/backoff)* |
-| **Tokens (in / out)** | 41,139 / 8,166 | **63,591 / 9,773** |
-| **Estimated Cost (USD)** | $0.01107 | **$0.0154** |
+| Metric | Run 1 (Initial) | Run 2 (Schema + Backoff) | Run 3 (`get_recommendations`) | Run 4 (Latest w/ Langfuse) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Task Success** | 21 / 25 (`84.0%`) | 25 / 25 (`100.0%`) | 25 / 25 (`100.0%`) | **25 / 25 (`100.0%`)** |
+| **Constraint Violations** | 0 safety (4 `HTTP_500`) | 0 | 0 | **0** |
+| **Avg Tool Calls** | 1.32 | 1.76 | 1.16 | **0.84** *(↓ 52%)* |
+| **Avg Latency** | 3,164 ms | 5,756 ms | 7,353 ms | **5,551 ms** |
+| **Tokens (in / out)** | 41,139 / 8,166 | 63,591 / 9,773 | 74,230 / 11,081 | **60,003 / 8,756** |
+| **Estimated Cost (USD)** | $0.01107 | $0.0154 | $0.01778 | **$0.01425** |
 
 Full per-intent results: [evaluations/results.json](evaluations/results.json).
 

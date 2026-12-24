@@ -34,10 +34,12 @@ import {
   apiPreviewOrder,
   apiRemoveCartItem,
   apiRevokeMcpToken,
+  apiSendFeedback,
   apiSendGenieChat,
   apiSignup,
   apiSyncProfile,
   apiUpdateCartQty,
+  subscribeOrderStream,
 } from './lib/api';
 import { Navbar } from './components/Navbar';
 import { DishDetailModal } from './components/DishDetailModal';
@@ -108,6 +110,7 @@ export default function App() {
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const previewLockRef = useRef(false);
   const placeOrderLockRef = useRef(false);
+  const activeStreamsRef = useRef<Map<string, () => void>>(new Map());
 
   const [search, setSearch] = useState('');
   const [selectedCuisine, setSelectedCuisine] = useState('All');
@@ -377,17 +380,82 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    const streams = activeStreamsRef.current;
+    return () => {
+      streams.forEach((abort) => abort());
+      streams.clear();
+    };
+  }, []);
+
+  const trackOrderLiveInChat = (order: {
+    orderId: string;
+    restaurantName: string;
+    status: OrderStatus;
+    etaMinutes: number;
+    total: number;
+  }) => {
+    if (activeStreamsRef.current.has(order.orderId)) return;
+
+    const msgId = `live_${order.orderId}`;
+    setMessages((prev) => {
+      if (prev.some((m) => m.id === msgId)) return prev;
+      return [
+        ...prev,
+        {
+          id: msgId,
+          role: 'assistant',
+          timestamp: Date.now(),
+          content: `Your order **${order.orderId}** from **${order.restaurantName}** is live! Status updates will stream right here automatically.`,
+          orderEvent: order,
+        },
+      ];
+    });
+
+    const abort = subscribeOrderStream({
+      profile,
+      orderId: order.orderId,
+      onStatus: (ev) => {
+        const nextStatus = ev.status as OrderStatus;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === msgId && m.orderEvent
+              ? {
+                  ...m,
+                  orderEvent: {
+                    ...m.orderEvent,
+                    status: nextStatus,
+                    etaMinutes: ev.eta_minutes,
+                    total: ev.total,
+                  },
+                }
+              : m,
+          ),
+        );
+        setOrders((prev) =>
+          prev.map((o) => (o.id === order.orderId ? { ...o, status: nextStatus } : o)),
+        );
+        if (nextStatus === 'DELIVERED' || nextStatus === 'CANCELLED') {
+          activeStreamsRef.current.delete(order.orderId);
+        }
+      },
+    });
+    activeStreamsRef.current.set(order.orderId, abort);
+  };
+
   const confirmOrder = async (extraApproved: boolean) => {
     if (!confirmation || cart.length === 0 || placeOrderLockRef.current) return;
     placeOrderLockRef.current = true;
     setIsPlacingOrder(true);
     try {
+      const restName = cart[0].restaurant.name;
       const placed = await apiPlaceOrder(profile, confirmation.confirmationId, extraApproved);
+      void restName;
       setCart([]);
       setConfirmation(null);
       await syncOrdersFromBackend();
       setPage('orders');
-      notify(`Order ${placed.order_id} placed in Neon DB!`);
+      notify(`Order ${placed.order_id} placed! Click "Track Live in Chat" whenever you want.`);
     } catch (err) {
       notify(err instanceof Error ? `Order blocked: ${err.message}` : 'Failed to place order.');
     } finally {
@@ -497,6 +565,15 @@ export default function App() {
     } finally {
       setIsThinking(false);
     }
+  };
+
+  const handleFeedback = (messageId: string, traceId: string, value: 1 | 0) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, feedback: value } : m)),
+    );
+    void apiSendFeedback(profile, traceId, value).then(() => {
+      notify(value === 1 ? 'Feedback sent (thumbs up) to Langfuse' : 'Feedback sent (thumbs down) to Langfuse');
+    }).catch(() => {});
   };
 
   const tryGeniePrompt = (prompt: string) => {
@@ -620,6 +697,7 @@ export default function App() {
             onSelectDish={(dish, restaurant) => setActiveDish({ dish, restaurant })}
             onNavigate={setPage}
             onPreviewOrder={openPreviewOrder}
+            onFeedback={handleFeedback}
           />
         )}
 
@@ -640,6 +718,16 @@ export default function App() {
             orders={orders}
             onAdvanceOrder={advanceOrder}
             onCancelOrder={cancelOrder}
+            onTrackInChat={(order) => {
+              trackOrderLiveInChat({
+                orderId: order.id,
+                restaurantName: order.restaurant.name,
+                status: order.status,
+                etaMinutes: order.etaMinutes,
+                total: order.total,
+              });
+              setPage('chat');
+            }}
             onNavigate={setPage}
           />
         )}

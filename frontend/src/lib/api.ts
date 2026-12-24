@@ -126,6 +126,22 @@ export async function apiRevokeMcpToken(profile: UserProfile, tokenId: string): 
   await apiFetch(`/api/auth/mcp-tokens/${tokenId}`, { method: 'DELETE' }, jwt);
 }
 
+export async function apiSendFeedback(
+  profile: UserProfile,
+  traceId: string,
+  value: 1 | 0,
+): Promise<void> {
+  const jwt = await ensureBackendToken(profile);
+  await apiFetch(
+    '/api/agent/feedback',
+    {
+      method: 'POST',
+      body: JSON.stringify({ trace_id: traceId, value }),
+    },
+    jwt,
+  );
+}
+
 export async function apiSendGenieChat(params: {
   profile: UserProfile;
   message: string;
@@ -135,6 +151,7 @@ export async function apiSendGenieChat(params: {
   const jwt = await ensureBackendToken(params.profile);
   const res = await apiFetch<{
     reply: string;
+    trace_id?: string | null;
     steps: ToolTraceStep[];
     dishes: Array<Dish & { restaurant_name?: string }>;
     warning?: string | null;
@@ -166,6 +183,7 @@ export async function apiSendGenieChat(params: {
     role: 'assistant',
     timestamp: Date.now(),
     content: res.reply,
+    traceId: res.trace_id || undefined,
     steps: res.steps,
     dishes: dishCards.length > 0 ? dishCards : undefined,
     warning: res.warning || undefined,
@@ -370,4 +388,70 @@ export async function apiCancelOrder(profile: UserProfile, orderId: string) {
     { method: 'POST' },
     jwt,
   );
+}
+
+/**
+ * Subscribe to GET /api/orders/{orderId}/stream (SSE) with Bearer auth header.
+ * Returns an abort function to close the stream cleanly on unmount/completion.
+ */
+export function subscribeOrderStream(params: {
+  profile: UserProfile;
+  orderId: string;
+  onStatus: (order: {
+    order_id: string;
+    restaurant_id: string;
+    status: string;
+    eta_minutes: number;
+    total: number;
+  }) => void;
+  onError?: () => void;
+}): () => void {
+  const controller = new AbortController();
+
+  void (async () => {
+    try {
+      const jwt = await ensureBackendToken(params.profile);
+      const resp = await fetch(`/api/orders/${params.orderId}/stream`, {
+        headers: {
+          Authorization: `Bearer ${jwt}`,
+          Accept: 'text/event-stream',
+        },
+        signal: controller.signal,
+      });
+      if (!resp.ok || !resp.body) {
+        params.onError?.();
+        return;
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() || '';
+        for (const chunk of parts) {
+          const dataLine = chunk
+            .split(/\r?\n/)
+            .find((l) => l.startsWith('data:'));
+          if (!dataLine) continue;
+          try {
+            const payload = JSON.parse(dataLine.slice(5).trim());
+            params.onStatus(payload);
+          } catch {
+            // ignore malformed SSE frame
+          }
+        }
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        params.onError?.();
+      }
+    }
+  })();
+
+  return () => controller.abort();
 }

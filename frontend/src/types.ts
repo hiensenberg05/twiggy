@@ -122,9 +122,18 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   timestamp: number;
+  traceId?: string;
+  feedback?: 1 | 0;
   steps?: ToolTraceStep[];
   dishes?: Array<{ dish: Dish; restaurant: Restaurant }>;
   warning?: string;
+  orderEvent?: {
+    orderId: string;
+    restaurantName: string;
+    status: OrderStatus;
+    etaMinutes: number;
+    total: number;
+  };
 }
 
 export interface McpToken {

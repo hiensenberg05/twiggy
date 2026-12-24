@@ -17,6 +17,8 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  ThumbsDown,
+  ThumbsUp,
   User,
 } from 'lucide-react';
 import type {
@@ -43,6 +45,7 @@ interface ChatPageProps {
   onSelectDish: (dish: Dish, restaurant: Restaurant) => void;
   onNavigate: (page: AppPage) => void;
   onPreviewOrder: () => void;
+  onFeedback?: (messageId: string, traceId: string, value: 1 | 0) => void;
 }
 
 const STARTER_CARDS = [
@@ -90,6 +93,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   onSelectDish,
   onNavigate,
   onPreviewOrder,
+  onFeedback,
 }) => {
   const [input, setInput] = useState('');
   const [openTraceIds, setOpenTraceIds] = useState<Record<string, boolean>>({});
@@ -300,7 +304,113 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                         <div className="px-4 py-3.5">
                           <RichText content={msg.content} />
                         </div>
+                        {msg.traceId && onFeedback && (
+                          <div className="flex items-center justify-end gap-1.5 px-4 py-1.5 border-t border-[#1e1e28] bg-[#0f0f14]">
+                            <span className="text-[10px] text-zinc-500 mr-1">Rate reply:</span>
+                            <button
+                              type="button"
+                              onClick={() => onFeedback(msg.id, msg.traceId!, 1)}
+                              title="Good response"
+                              className={`p-1 rounded-lg transition-colors ${
+                                msg.feedback === 1
+                                  ? 'bg-emerald-500/20 text-emerald-400'
+                                  : 'text-zinc-500 hover:text-emerald-400 hover:bg-white/5'
+                              }`}
+                            >
+                              <ThumbsUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onFeedback(msg.id, msg.traceId!, 0)}
+                              title="Needs improvement"
+                              className={`p-1 rounded-lg transition-colors ${
+                                msg.feedback === 0
+                                  ? 'bg-rose-500/20 text-rose-400'
+                                  : 'text-zinc-500 hover:text-rose-400 hover:bg-white/5'
+                              }`}
+                            >
+                              <ThumbsDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
+
+                      {/* G3: Live SSE Order Tracking Card inside Chat */}
+                      {msg.orderEvent && (() => {
+                        const oe = msg.orderEvent;
+                        const steps = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'] as const;
+                        const labels: Record<string, string> = {
+                          PLACED: 'Placed',
+                          ACCEPTED: 'Accepted',
+                          PREPARING: 'Preparing',
+                          OUT_FOR_DELIVERY: 'On the way',
+                          DELIVERED: 'Delivered',
+                          CANCELLED: 'Cancelled',
+                        };
+                        const idx = steps.indexOf(oe.status as (typeof steps)[number]);
+                        const isCancelled = oe.status === 'CANCELLED';
+                        return (
+                          <div className="rounded-2xl bg-[#111117] border border-[#262634] p-4 space-y-3 shadow-md">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${
+                                    isCancelled
+                                      ? 'bg-rose-400'
+                                      : oe.status === 'DELIVERED'
+                                        ? 'bg-emerald-400'
+                                        : 'bg-[#f0264c] animate-pulse'
+                                  }`}
+                                />
+                                <p className="text-xs font-bold text-white truncate">
+                                  Live Tracking · {oe.restaurantName}
+                                </p>
+                              </div>
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
+                                  isCancelled
+                                    ? 'bg-rose-500/15 text-rose-400'
+                                    : oe.status === 'DELIVERED'
+                                      ? 'bg-emerald-500/15 text-emerald-400'
+                                      : 'bg-amber-500/15 text-amber-300'
+                                }`}
+                              >
+                                {labels[oe.status] || oe.status}
+                              </span>
+                            </div>
+
+                            {!isCancelled && (
+                              <div className="grid grid-cols-5 gap-1.5">
+                                {steps.map((s, i) => (
+                                  <div key={s} className="space-y-1">
+                                    <div
+                                      className={`h-1.5 rounded-full transition-colors ${
+                                        i <= idx ? 'bg-[#f0264c]' : 'bg-[#252530]'
+                                      }`}
+                                    />
+                                    <p
+                                      className={`text-[9px] font-medium truncate ${
+                                        i <= idx ? 'text-zinc-200' : 'text-zinc-500'
+                                      }`}
+                                    >
+                                      {labels[s]}
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-1 border-t border-[#1e1e28]">
+                              <span>
+                                Order <code className="text-zinc-200">{oe.orderId}</code> · ETA {oe.etaMinutes} min
+                              </span>
+                              <span className="font-semibold text-white">
+                                {formatCurrency(oe.total)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {/* Inline Dish Cards */}
                       {msg.dishes && msg.dishes.length > 0 && (

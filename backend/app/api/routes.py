@@ -446,6 +446,31 @@ class AgentChatRequest(BaseModel):
     history: list[dict[str, str]] = []
 
 
+class FeedbackRequest(BaseModel):
+    trace_id: str
+    value: int  # 1 = thumbs up, 0 = thumbs down
+    comment: str | None = None
+
+
+@router.post("/agent/feedback")
+def agent_feedback(
+    payload: FeedbackRequest,
+    user: User = Depends(get_current_user),
+):
+    from app.tracing import flush_traces, record_score
+
+    val = 1 if payload.value > 0 else 0
+    ok = record_score(
+        payload.trace_id,
+        name="user_feedback",
+        value=val,
+        data_type="BOOLEAN",
+        comment=payload.comment or f"user={user.id}",
+    )
+    flush_traces()
+    return {"ok": ok, "trace_id": payload.trace_id, "value": val}
+
+
 @router.post("/agent/chat")
 def agent_chat(
     payload: AgentChatRequest,

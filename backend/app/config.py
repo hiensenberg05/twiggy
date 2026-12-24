@@ -28,5 +28,10 @@ class Settings(BaseSettings):
     CONFIRMATION_TTL_SECONDS: int = 300
     HIGH_VALUE_THRESHOLD_INR: int = 2000
 
+    LANGFUSE_PUBLIC_KEY: str = ""
+    LANGFUSE_SECRET_KEY: str = ""
+    LANGFUSE_BASE_URL: str = "https://us.cloud.langfuse.com"
+    LANGFUSE_HOST: str = "https://us.cloud.langfuse.com"
+
 
 settings = Settings()

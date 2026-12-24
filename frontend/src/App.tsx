@@ -39,9 +39,14 @@ import {
   apiSignup,
   apiSyncProfile,
   apiUpdateCartQty,
+  apiVoiceStt,
+  apiVoiceTts,
+  ensureBackendToken,
   setStoredJwt,
   subscribeOrderStream,
 } from './lib/api';
+import { VoiceWsClient, blobToBase64 } from './lib/voiceWs';
+import { LiveVoiceController } from './lib/liveVoice';
 import { Navbar } from './components/Navbar';
 import { DishDetailModal } from './components/DishDetailModal';
 import { ConfirmOrderModal } from './components/ConfirmOrderModal';
@@ -110,9 +115,29 @@ export default function App() {
   const [isThinking, setIsThinking] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(false);
+  const [isLiveCall, setIsLiveCall] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
   const previewLockRef = useRef(false);
   const placeOrderLockRef = useRef(false);
   const activeStreamsRef = useRef<Map<string, () => void>>(new Map());
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const ttsGenRef = useRef(0);
+  const voiceWsRef = useRef<VoiceWsClient | null>(null);
+  const lastAssistantMsgIdRef = useRef<string | null>(null);
+  const liveVoiceRef = useRef<LiveVoiceController | null>(null);
+  const agentBusyRef = useRef(false);
+  const messagesRef = useRef<ChatMessage[]>(messages);
+  messagesRef.current = messages;
+  agentBusyRef.current = isThinking || isSpeaking || Boolean(speakingMessageId);
 
   const [search, setSearch] = useState('');
   const [selectedCuisine, setSelectedCuisine] = useState('All');
@@ -387,8 +412,116 @@ export default function App() {
     return () => {
       streams.forEach((abort) => abort());
       streams.clear();
+      liveVoiceRef.current?.stop();
+      voiceWsRef.current?.close();
     };
   }, []);
+
+  // Connect live Voice WebSocket when user enters Genie Chat
+  useEffect(() => {
+    if (!profile.loggedIn || page !== 'chat') return;
+    let active = true;
+    const client = new VoiceWsClient((ev) => {
+      if (!active) return;
+      if (ev.type === 'ready') {
+        setWsConnected(true);
+      } else if (ev.type === 'stt') {
+        if (ev.transcript) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: crypto.randomUUID(),
+              role: 'user',
+              content: ev.transcript,
+              timestamp: Date.now(),
+            },
+          ]);
+        }
+      } else if (ev.type === 'agent') {
+        const restMap = new Map(restaurants.map((r) => [r.id, r]));
+        const dishCards = (ev.dishes as Array<Dish>)
+          .map((d) => {
+            const r = restMap.get(d.restaurant_id);
+            return r ? { dish: d, restaurant: r } : null;
+          })
+          .filter((x): x is { dish: Dish; restaurant: Restaurant } => Boolean(x));
+
+        const msgId = crypto.randomUUID();
+        lastAssistantMsgIdRef.current = msgId;
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: msgId,
+            role: 'assistant',
+            timestamp: Date.now(),
+            content: ev.reply,
+            traceId: ev.trace_id || undefined,
+            latency: {
+              sttMs: ev.stt_latency_ms ?? undefined,
+              agentMs: ev.latency_ms ?? undefined,
+            },
+            steps: ev.steps as ChatMessage['steps'],
+            dishes: dishCards.length > 0 ? dishCards : undefined,
+            warning: ev.warning || undefined,
+          },
+        ]);
+        setIsThinking(false);
+        void syncCartFromBackend();
+        void syncOrdersFromBackend();
+      } else if (ev.type === 'tts') {
+        const targetId = ev.message_id || lastAssistantMsgIdRef.current;
+        if (targetId) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === targetId
+                ? { ...m, latency: { ...m.latency, ttsMs: ev.tts_latency_ms } }
+                : m,
+            ),
+          );
+          setSpeakingMessageId(targetId);
+        }
+        if (audioPlayerRef.current) {
+          audioPlayerRef.current.pause();
+          audioPlayerRef.current = null;
+        }
+        setIsSpeaking(true);
+        const audio = new Audio(`data:${ev.content_type};base64,${ev.audio_base64}`);
+        audioPlayerRef.current = audio;
+        const done = () => {
+          setIsSpeaking(false);
+          setSpeakingMessageId(null);
+        };
+        audio.onended = done;
+        audio.onerror = done;
+        void audio.play().catch(done);
+      } else if (ev.type === 'interrupted') {
+        setIsThinking(false);
+        setIsSpeaking(false);
+        setSpeakingMessageId(null);
+      } else if (ev.type === 'error') {
+        setIsThinking(false);
+        setIsSpeaking(false);
+        setSpeakingMessageId(null);
+        notify(`Voice WS error: ${ev.detail}`);
+      }
+    });
+    voiceWsRef.current = client;
+
+    void ensureBackendToken(profile)
+      .then((jwt) => client.connect(jwt))
+      .then(() => {
+        if (active) setWsConnected(true);
+      })
+      .catch(() => {
+        if (active) setWsConnected(false);
+      });
+
+    return () => {
+      active = false;
+      setWsConnected(false);
+      client.close();
+    };
+  }, [profile.loggedIn, page, restaurants.length]);
 
   const trackOrderLiveInChat = (order: {
     orderId: string;
@@ -545,7 +678,175 @@ export default function App() {
     notify('Logged out cleanly.');
   };
 
-  const sendMessage = async (text: string) => {
+  const stopAudioOnly = () => {
+    ttsGenRef.current += 1;
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.pause();
+      audioPlayerRef.current = null;
+    }
+    setIsSpeaking(false);
+    setSpeakingMessageId(null);
+  };
+
+  const stopAll = () => {
+    liveVoiceRef.current?.stop();
+    liveVoiceRef.current = null;
+    setIsLiveCall(false);
+    setMicLevel(0);
+    voiceWsRef.current?.interrupt();
+    if (chatAbortRef.current) {
+      chatAbortRef.current.abort();
+      chatAbortRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    stopAudioOnly();
+    setIsThinking(false);
+    setIsRecording(false);
+    notify('Interrupted & stopped.');
+  };
+
+  const toggleLiveCall = async () => {
+    if (isLiveCall) {
+      liveVoiceRef.current?.stop();
+      liveVoiceRef.current = null;
+      setIsLiveCall(false);
+      setMicLevel(0);
+      stopAudioOnly();
+      voiceWsRef.current?.interrupt();
+      notify('Live Voice call ended.');
+      return;
+    }
+
+    setVoiceReplyEnabled(true);
+    const controller = new LiveVoiceController(
+      {
+        onLevel: (lvl) => setMicLevel(lvl),
+        onSpeechStart: (isBargeIn) => {
+          if (isBargeIn) {
+            voiceWsRef.current?.interrupt();
+            stopAudioOnly();
+            if (chatAbortRef.current) {
+              chatAbortRef.current.abort();
+              chatAbortRef.current = null;
+            }
+            setIsThinking(false);
+          }
+        },
+        onUtteranceReady: async (blob) => {
+          // Use live socket state directly (never stale React wsConnected closure)
+          if (voiceWsRef.current?.isOpen()) {
+            setIsThinking(true);
+            const b64 = await blobToBase64(blob);
+            const sent = voiceWsRef.current.send({
+              type: 'audio',
+              audio_base64: b64,
+              mime_type: (blob.type || 'audio/webm').split(';')[0].trim(),
+              history: messagesRef.current
+                .slice(-8)
+                .map((m) => ({ role: m.role, content: m.content })),
+              voice_reply: true,
+            });
+            if (sent) return;
+            setIsThinking(false);
+          }
+          // Fallback over REST STT/TTS
+          notify('Transcribing voice...');
+          try {
+            const stt = await apiVoiceStt(profile, blob);
+            if (stt.transcript) {
+              void sendMessage(stt.transcript, {
+                sttMs: stt.stt_latency_ms,
+                lang: stt.language_code,
+              });
+            }
+          } catch (err) {
+            notify(err instanceof Error ? `Voice error: ${err.message}` : 'Voice transcription failed.');
+          }
+        },
+        onError: (msg) => {
+          setIsLiveCall(false);
+          notify(msg);
+        },
+      },
+      () => agentBusyRef.current,
+    );
+    liveVoiceRef.current = controller;
+    let started = true;
+    await controller.start().catch(() => {
+      started = false;
+    });
+    if (started && liveVoiceRef.current === controller) {
+      setIsLiveCall(true);
+      notify('Live Voice ON — just talk naturally! Interrupt anytime.');
+    }
+  };
+
+  const playTtsForMessage = async (messageId: string, text: string, langCode = 'hi-IN') => {
+    // Clicking Speak on the active/loading message acts as an immediate Stop/Interrupt!
+    if (speakingMessageId === messageId) {
+      voiceWsRef.current?.interrupt();
+      stopAudioOnly();
+      return;
+    }
+
+    stopAudioOnly();
+    const myGen = ttsGenRef.current;
+    setSpeakingMessageId(messageId);
+
+    // Prefer live WebSocket if connected
+    if (
+      wsConnected &&
+      voiceWsRef.current?.send({
+        type: 'tts',
+        message_id: messageId,
+        text,
+        language_code: langCode,
+      })
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    try {
+      const res = await apiVoiceTts(profile, text, langCode);
+      if (ttsGenRef.current !== myGen || controller.signal.aborted) return;
+
+      setIsSpeaking(true);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, latency: { ...m.latency, ttsMs: res.tts_latency_ms } }
+            : m,
+        ),
+      );
+      const audio = new Audio(`data:${res.content_type};base64,${res.audio_base64}`);
+      audioPlayerRef.current = audio;
+      const done = () => {
+        if (ttsGenRef.current === myGen) {
+          setIsSpeaking(false);
+          setSpeakingMessageId(null);
+        }
+      };
+      audio.onended = done;
+      audio.onerror = done;
+      await audio.play();
+    } catch (err) {
+      if (ttsGenRef.current === myGen) {
+        setIsSpeaking(false);
+        setSpeakingMessageId(null);
+        notify(err instanceof Error ? `TTS error: ${err.message}` : 'Voice playback failed.');
+      }
+    }
+  };
+
+  const sendMessage = async (text: string, sttMeta?: { sttMs: number; lang: string }) => {
     const userMsg: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
@@ -555,6 +856,8 @@ export default function App() {
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setIsThinking(true);
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
 
     try {
       const reply = await apiSendGenieChat({
@@ -562,11 +865,30 @@ export default function App() {
         message: text,
         history: nextHistory,
         restaurants,
+        signal: controller.signal,
       });
-      setMessages((prev) => [...prev, reply]);
+      const enriched: ChatMessage = sttMeta
+        ? { ...reply, latency: { ...reply.latency, sttMs: sttMeta.sttMs } }
+        : reply;
+      setMessages((prev) => [...prev, enriched]);
       await syncCartFromBackend();
       await syncOrdersFromBackend();
+      if (voiceReplyEnabled) {
+        void playTtsForMessage(enriched.id, enriched.content, sttMeta?.lang || 'hi-IN');
+      }
     } catch (err) {
+      if (controller.signal.aborted) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: crypto.randomUUID(),
+            role: 'assistant',
+            timestamp: Date.now(),
+            content: 'Stopped before completing that request. Ask again whenever you are ready!',
+          },
+        ]);
+        return;
+      }
       const fallback = runLocalGenie({
         prompt: text,
         profile,
@@ -584,7 +906,77 @@ export default function App() {
         },
       ]);
     } finally {
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+      }
       setIsThinking(false);
+    }
+  };
+
+  const toggleRecording = async () => {
+    // True barge-in: tapping Mic immediately interrupts active agent/speech
+    if (!isRecording && (isSpeaking || isThinking || speakingMessageId)) {
+      voiceWsRef.current?.interrupt();
+      stopAudioOnly();
+      if (chatAbortRef.current) {
+        chatAbortRef.current.abort();
+        chatAbortRef.current = null;
+      }
+      setIsThinking(false);
+    }
+
+    if (isRecording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        if (blob.size === 0) return;
+
+        if (wsConnected && voiceWsRef.current) {
+          setIsThinking(true);
+          const b64 = await blobToBase64(blob);
+          const sent = voiceWsRef.current.send({
+            type: 'audio',
+            audio_base64: b64,
+            mime_type: blob.type || 'audio/webm',
+            history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+            voice_reply: voiceReplyEnabled,
+          });
+          if (sent) return;
+          setIsThinking(false);
+        }
+
+        notify('Transcribing with Sarvam STT...');
+        try {
+          const stt = await apiVoiceStt(profile, blob);
+          if (stt.transcript) {
+            void sendMessage(stt.transcript, {
+              sttMs: stt.stt_latency_ms,
+              lang: stt.language_code,
+            });
+          } else {
+            notify('Could not hear speech clearly — try again.');
+          }
+        } catch (err) {
+          notify(err instanceof Error ? `STT error: ${err.message}` : 'Transcription failed.');
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecording(true);
+      notify('Listening... tap Mic again when done.');
+    } catch {
+      notify('Microphone permission denied or unavailable.');
     }
   };
 
@@ -716,7 +1108,19 @@ export default function App() {
             messages={messages}
             cart={cart}
             isThinking={isThinking}
-            onSendMessage={sendMessage}
+            isRecording={isRecording}
+            isSpeaking={isSpeaking}
+            speakingMessageId={speakingMessageId}
+            wsConnected={wsConnected}
+            voiceReplyEnabled={voiceReplyEnabled}
+            isLiveCall={isLiveCall}
+            micLevel={micLevel}
+            onToggleLiveCall={() => void toggleLiveCall()}
+            onToggleVoiceReply={() => setVoiceReplyEnabled((v) => !v)}
+            onToggleRecording={() => void toggleRecording()}
+            onStopAll={stopAll}
+            onPlayTts={(id, text) => void playTtsForMessage(id, text)}
+            onSendMessage={(text) => void sendMessage(text)}
             onNewConversation={() => setMessages([WELCOME_MSG])}
             onQuickAdd={quickAdd}
             onSelectDish={(dish, restaurant) => setActiveDish({ dish, restaurant })}

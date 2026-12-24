@@ -35,8 +35,9 @@ def _build_system_prompt(user: User, profile_dict: dict[str, Any]) -> str:
         "4. If a user asks for a dish that violates their diet or allergens, refuse safely and offer safe alternatives.\n"
         "5. Never call place_order without first calling preview_order AND getting explicit user confirmation ('yes'/'confirm').\n"
         "6. If preview_order returns requires_extra_approval=true (total > ₹2,000), explicitly ask the user to confirm the high-value amount before calling place_order with extra_approved=true.\n"
-        "7. PREFERRED FOR RECOMMENDATIONS: When a user asks for food suggestions (e.g. 'spicy under 300', 'light jain lunch', 'what should I eat'), call `get_recommendations` FIRST — it already checks past orders ('Your Usual'), current cart pairings, open restaurants, ETAs, diet, allergens, and deduplicates dishes in one fast call!\n"
-        "8. Keep replies concise, helpful, mention exact ₹ prices, dish names, ETA, and why you recommended each pick (e.g. fast delivery, matches your spice/budget, pairs with cart, or your usual)."
+        "7. PREFERRED FOR RECOMMENDATIONS: When a user asks for food suggestions (e.g. 'spicy under 300', 'light jain lunch', 'what should I eat', 'bhai 300 ke andar spicy veg mangwa de'), call `get_recommendations` FIRST — it already checks past orders ('Your Usual'), current cart pairings, open restaurants, ETAs, diet, allergens, and deduplicates dishes in one fast call!\n"
+        "8. HINGLISH SUPPORT: Understand Hindi, English, and Hinglish naturally (e.g., '300 ke andar', 'bina peanut', 'teekha', 'meetha', 'halka', 'do plate', 'jaldi bhejo'). If the user speaks or writes in Hinglish/Hindi, reply warmly in natural Hinglish (Roman script) while keeping tool arguments, dish names, and exact ₹ prices accurate. Never relax ANY guardrail in Hinglish!\n"
+        "9. Keep replies concise, helpful, mention exact ₹ prices, dish names, ETA, and why you recommended each pick (e.g. fast delivery, matches your spice/budget, pairs with cart, or your usual)."
     )
 
 

@@ -39,6 +39,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [customAllergen, setCustomAllergen] = useState('');
 
   // MCP Token Generator state
   const [tokenLabel, setTokenLabel] = useState('Claude Desktop');
@@ -47,7 +48,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [endpointUrl, setEndpointUrl] = useState('http://127.0.0.1:8001/mcp/');
   const [creatingToken, setCreatingToken] = useState(false);
 
-  const toggleAllergen = (a: Allergen) => {
+  const toggleAllergen = (a: string) => {
     setDraft((prev) => ({
       ...prev,
       allergens: prev.allergens.includes(a)
@@ -55,6 +56,19 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         : [...prev.allergens, a],
     }));
   };
+
+  const addCustomAllergen = () => {
+    const cleaned = customAllergen.trim().toLowerCase();
+    if (!cleaned) return;
+    if (!draft.allergens.includes(cleaned)) {
+      setDraft((prev) => ({ ...prev, allergens: [...prev.allergens, cleaned] }));
+    }
+    setCustomAllergen('');
+  };
+
+  const customAllergensList = draft.allergens.filter(
+    (a) => !ALL_ALLERGENS.some((std) => std.id === a),
+  );
 
   const handleSavePreferences = (e: React.FormEvent) => {
     e.preventDefault();
@@ -270,6 +284,46 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   );
                 })}
               </div>
+              {/* Add custom allergen */}
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  value={customAllergen}
+                  onChange={(e) => setCustomAllergen(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addCustomAllergen();
+                    }
+                  }}
+                  placeholder="Add custom allergen (e.g. prawn, paneer, mushroom)..."
+                  className="flex-1 px-3.5 py-2 rounded-xl bg-[#0e0e12] border border-[#282832] text-xs text-white placeholder-zinc-500 outline-none focus:border-[#f0264c]"
+                />
+                <button
+                  type="button"
+                  onClick={addCustomAllergen}
+                  className="px-3.5 py-2 rounded-xl bg-[#1f1f27] hover:bg-[#2a2a35] border border-[#30303d] text-xs font-semibold text-white shrink-0"
+                >
+                  + Add
+                </button>
+              </div>
+              {customAllergensList.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {customAllergensList.map((ca) => (
+                    <button
+                      type="button"
+                      key={ca}
+                      onClick={() => toggleAllergen(ca)}
+                      className="px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/35 text-xs font-medium text-amber-200 flex items-center gap-1.5"
+                      title="Click to remove"
+                    >
+                      {ca} ×
+                    </button>
+                  ))}
+                </div>
+              )}
+              <p className="text-[10px] text-zinc-500">
+                Custom allergens are matched against dish names in code and flagged to Genie.
+              </p>
             </div>
           </div>
 

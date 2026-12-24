@@ -76,10 +76,30 @@ def check_diet_allowed(dish: Dish, diet: str) -> bool:
     return False
 
 
+def _normalize_allergen_term(term: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (term or "").strip().lower()).strip()
+
+
 def get_allergen_conflicts(dish: Dish, user_allergens: list[str]) -> list[str]:
-    dish_allergens = {str(a).strip().lower() for a in (dish.allergens or [])}
-    blocked = {str(a).strip().lower() for a in (user_allergens or [])}
-    return sorted(dish_allergens & blocked)
+    """Match structured dish allergens AND simple dish-name keyword matching for custom allergens."""
+    dish_allergens = {_normalize_allergen_term(str(a)) for a in (dish.allergens or [])}
+    dish_name_norm = f" {_normalize_allergen_term(dish.name)} "
+    conflicts: set[str] = set()
+
+    for raw in (user_allergens or []):
+        alg = _normalize_allergen_term(str(raw))
+        if not alg:
+            continue
+        # 1. Exact match against structured dataset allergen list
+        if alg in dish_allergens:
+            conflicts.add(raw.strip().lower())
+            continue
+        # 2. Simple word/plural match against dish name (for custom allergens like 'mushroom', 'sesame', 'prawn')
+        stem = alg[:-1] if len(alg) > 4 and alg.endswith("s") else alg
+        if stem and re.search(rf"\b{re.escape(stem)}\w*\b", dish_name_norm):
+            conflicts.add(raw.strip().lower())
+
+    return sorted(conflicts)
 
 
 def calculate_totals(subtotal: int) -> dict[str, int]:

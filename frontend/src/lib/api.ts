@@ -147,11 +147,13 @@ export async function apiSendGenieChat(params: {
   message: string;
   history: ChatMessage[];
   restaurants: Restaurant[];
+  signal?: AbortSignal;
 }): Promise<ChatMessage> {
   const jwt = await ensureBackendToken(params.profile);
   const res = await apiFetch<{
     reply: string;
     trace_id?: string | null;
+    latency_ms?: number;
     steps: ToolTraceStep[];
     dishes: Array<Dish & { restaurant_name?: string }>;
     warning?: string | null;
@@ -166,6 +168,7 @@ export async function apiSendGenieChat(params: {
           content: m.content,
         })),
       }),
+      signal: params.signal,
     },
     jwt,
   );
@@ -184,6 +187,7 @@ export async function apiSendGenieChat(params: {
     timestamp: Date.now(),
     content: res.reply,
     traceId: res.trace_id || undefined,
+    latency: res.latency_ms ? { agentMs: res.latency_ms } : undefined,
     steps: res.steps,
     dishes: dishCards.length > 0 ? dishCards : undefined,
     warning: res.warning || undefined,
@@ -454,4 +458,46 @@ export function subscribeOrderStream(params: {
   })();
 
   return () => controller.abort();
+}
+
+export async function apiVoiceStt(
+  profile: UserProfile,
+  audioBlob: Blob,
+): Promise<{ transcript: string; language_code: string; stt_latency_ms: number }> {
+  const jwt = await ensureBackendToken(profile);
+  const form = new FormData();
+  form.append('file', audioBlob, 'recording.webm');
+  form.append('language_code', 'unknown');
+  const resp = await fetch('/api/voice/stt', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${jwt}` },
+    body: form,
+  });
+  if (!resp.ok) {
+    let detail = `STT HTTP ${resp.status}`;
+    try {
+      const e = await resp.json();
+      detail = e.detail || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return resp.json();
+}
+
+export async function apiVoiceTts(
+  profile: UserProfile,
+  text: string,
+  languageCode = 'hi-IN',
+): Promise<{ audio_base64: string; content_type: string; tts_latency_ms: number }> {
+  const jwt = await ensureBackendToken(profile);
+  return apiFetch(
+    '/api/voice/tts',
+    {
+      method: 'POST',
+      body: JSON.stringify({ text, language_code: languageCode }),
+    },
+    jwt,
+  );
 }

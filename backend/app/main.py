@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import router as api_router
+from app.api.voice_ws import ws_router
 from app.auth.security import resolve_user_from_token
 from app.database.session import Base, SessionLocal, engine
 from app.mcp.server import current_user_id_var, mcp
@@ -124,6 +125,7 @@ async def logging_and_mcp_auth_middleware(request: Request, call_next):
 
 
 app.include_router(api_router)
+app.include_router(ws_router)
 app.mount("/mcp", mcp_app)
 
 

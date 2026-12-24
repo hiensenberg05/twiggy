@@ -97,8 +97,25 @@ export function isDishAllowedByDiet(dish: Dish, diet: DietType): boolean {
   return true;
 }
 
-export function getAllergenConflicts(dish: Dish, userAllergens: Allergen[]): Allergen[] {
-  return dish.allergens.filter((a) => userAllergens.includes(a));
+export function getAllergenConflicts(dish: Dish, userAllergens: string[]): string[] {
+  const dishAllergens = new Set(dish.allergens.map((a) => a.trim().toLowerCase().replace(/_/g, ' ')));
+  const dishNameNorm = dish.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+  const conflicts: string[] = [];
+
+  for (const raw of userAllergens) {
+    const alg = raw.trim().toLowerCase().replace(/_/g, ' ');
+    if (!alg) continue;
+    if (dishAllergens.has(alg) || dish.allergens.includes(raw.trim().toLowerCase() as Allergen)) {
+      conflicts.push(raw.trim().toLowerCase());
+      continue;
+    }
+    const stem = alg.length > 4 && alg.endsWith('s') ? alg.slice(0, -1) : alg;
+    const regex = new RegExp(`\\b${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\w*\\b`, 'i');
+    if (stem && regex.test(dishNameNorm)) {
+      conflicts.push(raw.trim().toLowerCase());
+    }
+  }
+  return Array.from(new Set(conflicts));
 }
 
 export function stripPromptInjection(desc: string): string {

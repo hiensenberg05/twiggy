@@ -61,7 +61,7 @@ export interface UserProfile {
   city: string;
   address: string;
   diet: DietType;
-  allergens: Allergen[];
+  allergens: string[];
   budget: number;
   loggedIn: boolean;
 }
@@ -124,6 +124,11 @@ export interface ChatMessage {
   timestamp: number;
   traceId?: string;
   feedback?: 1 | 0;
+  latency?: {
+    sttMs?: number;
+    agentMs?: number;
+    ttsMs?: number;
+  };
   steps?: ToolTraceStep[];
   dishes?: Array<{ dish: Dish; restaurant: Restaurant }>;
   warning?: string;

@@ -1,7 +1,7 @@
 import asyncio
 import json
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -42,6 +42,7 @@ from app.schemas.common import (
 from pydantic import BaseModel
 from app.agent.genie import run_genie_agent
 from app.services.recommendations import get_personalized_recommendations
+from app.services.voice import synthesize_speech, transcribe_audio
 from app.services.commerce import (
     ORDER_LIFECYCLE,
     add_dish_to_cart,
@@ -469,6 +470,41 @@ def agent_feedback(
     )
     flush_traces()
     return {"ok": ok, "trace_id": payload.trace_id, "value": val}
+
+
+class TtsRequest(BaseModel):
+    text: str
+    language_code: str = "hi-IN"
+    speaker: str | None = None
+
+
+@router.post("/voice/stt")
+async def voice_stt(
+    file: UploadFile = File(...),
+    language_code: str = Form(default="unknown"),
+    user: User = Depends(get_current_user),
+):
+    """Transcribe English, Hindi, or Hinglish audio via Sarvam Saarika STT."""
+    audio_bytes = await file.read()
+    return transcribe_audio(
+        audio_bytes=audio_bytes,
+        filename=file.filename or "recording.webm",
+        content_type=file.content_type or "audio/webm",
+        language_code=language_code,
+    )
+
+
+@router.post("/voice/tts")
+def voice_tts(
+    payload: TtsRequest,
+    user: User = Depends(get_current_user),
+):
+    """Synthesize Hinglish/English reply speech via Sarvam Bulbul v3 TTS."""
+    return synthesize_speech(
+        text=payload.text,
+        target_language_code=payload.language_code,
+        speaker=payload.speaker,
+    )
 
 
 @router.post("/agent/chat")

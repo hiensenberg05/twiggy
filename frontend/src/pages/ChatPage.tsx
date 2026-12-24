@@ -10,16 +10,22 @@ import {
   Flame,
   Loader2,
   Mic,
+  MicOff,
+  Phone,
+  PhoneOff,
   Plus,
   Receipt,
   Settings,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Square,
   Star,
   ThumbsDown,
   ThumbsUp,
   User,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type {
   AppPage,
@@ -39,6 +45,18 @@ interface ChatPageProps {
   messages: ChatMessage[];
   cart: CartItem[];
   isThinking: boolean;
+  isRecording?: boolean;
+  isSpeaking?: boolean;
+  speakingMessageId?: string | null;
+  wsConnected?: boolean;
+  voiceReplyEnabled?: boolean;
+  isLiveCall?: boolean;
+  micLevel?: number;
+  onToggleLiveCall?: () => void;
+  onToggleVoiceReply?: () => void;
+  onToggleRecording?: () => void;
+  onStopAll?: () => void;
+  onPlayTts?: (messageId: string, text: string) => void;
   onSendMessage: (text: string) => void;
   onNewConversation: () => void;
   onQuickAdd: (dish: Dish, restaurant: Restaurant) => void;
@@ -77,9 +95,9 @@ const STARTER_CARDS = [
 
 const SUGGESTION_CHIPS = [
   'Order something spicy under ₹300',
+  'Bhai 300 ke andar teekha veg mangwa de, bina peanut',
   'Show Jain-friendly options',
   'I want prawn curry',
-  'Order from Dosa Junction 7, whatever they recommend',
 ];
 
 export const ChatPage: React.FC<ChatPageProps> = ({
@@ -87,6 +105,18 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   messages,
   cart,
   isThinking,
+  isRecording = false,
+  isSpeaking = false,
+  speakingMessageId = null,
+  wsConnected = false,
+  voiceReplyEnabled = false,
+  isLiveCall = false,
+  micLevel = 0,
+  onToggleLiveCall,
+  onToggleVoiceReply,
+  onToggleRecording,
+  onStopAll,
+  onPlayTts,
   onSendMessage,
   onNewConversation,
   onQuickAdd,
@@ -197,10 +227,93 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               MCP-connected reactive agent · diet, allergen &amp; confirmation guardrails enforced in code.
             </p>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-semibold text-emerald-400 shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            {isThinking ? 'Thinking...' : 'Genie Ready'}
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            {onToggleLiveCall && (
+              <button
+                type="button"
+                onClick={onToggleLiveCall}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11px] font-semibold transition-all ${
+                  isLiveCall
+                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300 shadow-lg shadow-emerald-500/15'
+                    : 'bg-[#17171f] border-[#282834] text-zinc-200 hover:border-[#f0264c]/60'
+                }`}
+                title="Hands-free Live Speech-to-Speech with voice barge-in interruption"
+              >
+                {isLiveCall ? (
+                  <PhoneOff className="w-3.5 h-3.5 text-emerald-300" />
+                ) : (
+                  <Phone className="w-3.5 h-3.5 text-[#f0264c]" />
+                )}
+                <span className="hidden sm:inline">
+                  {isLiveCall ? 'End Live Call' : 'Live Voice'}
+                </span>
+                {isLiveCall && (
+                  <span className="flex items-end gap-0.5 h-3 ml-0.5">
+                    {[0.4, 0.7, 1].map((mult, idx) => (
+                      <span
+                        key={idx}
+                        className="w-0.5 rounded-full bg-emerald-400 transition-all duration-75"
+                        style={{ height: `${Math.max(20, Math.round(micLevel * mult * 100))}%` }}
+                      />
+                    ))}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {onToggleVoiceReply && (
+              <button
+                type="button"
+                onClick={onToggleVoiceReply}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11px] font-semibold transition-colors ${
+                  voiceReplyEnabled
+                    ? 'bg-[#f0264c]/15 border-[#f0264c]/40 text-rose-300'
+                    : 'bg-[#17171f] border-[#282834] text-zinc-400 hover:text-white'
+                }`}
+                title="Auto-speak Genie replies using Sarvam Bulbul v3 TTS"
+              >
+                {voiceReplyEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {voiceReplyEnabled ? 'Voice Reply ON' : 'Voice Reply OFF'}
+                </span>
+              </button>
+            )}
+
+            {(isThinking || isRecording || isSpeaking) && onStopAll && (
+              <button
+                type="button"
+                onClick={onStopAll}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-600 hover:bg-rose-500 text-[11px] font-semibold text-white transition-colors"
+                title="Stop agent execution, recording, or speech"
+              >
+                <Square className="w-3 h-3 fill-white" />
+                Stop
+              </button>
+            )}
+
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-semibold text-emerald-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              {isLiveCall
+                ? isSpeaking
+                  ? 'Live · Speaking (speak to interrupt)'
+                  : isThinking
+                    ? 'Live · Thinking...'
+                    : 'Live · Listening'
+                : isRecording
+                  ? 'Listening...'
+                  : isSpeaking
+                    ? 'Speaking...'
+                    : isThinking
+                      ? 'Thinking...'
+                      : wsConnected
+                        ? 'Live Voice Ready'
+                        : 'Genie Ready'}
+            </span>
+          </div>
         </div>
 
         {/* Messages */}
@@ -304,33 +417,81 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                         <div className="px-4 py-3.5">
                           <RichText content={msg.content} />
                         </div>
-                        {msg.traceId && onFeedback && (
-                          <div className="flex items-center justify-end gap-1.5 px-4 py-1.5 border-t border-[#1e1e28] bg-[#0f0f14]">
-                            <span className="text-[10px] text-zinc-500 mr-1">Rate reply:</span>
-                            <button
-                              type="button"
-                              onClick={() => onFeedback(msg.id, msg.traceId!, 1)}
-                              title="Good response"
-                              className={`p-1 rounded-lg transition-colors ${
-                                msg.feedback === 1
-                                  ? 'bg-emerald-500/20 text-emerald-400'
-                                  : 'text-zinc-500 hover:text-emerald-400 hover:bg-white/5'
-                              }`}
-                            >
-                              <ThumbsUp className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onFeedback(msg.id, msg.traceId!, 0)}
-                              title="Needs improvement"
-                              className={`p-1 rounded-lg transition-colors ${
-                                msg.feedback === 0
-                                  ? 'bg-rose-500/20 text-rose-400'
-                                  : 'text-zinc-500 hover:text-rose-400 hover:bg-white/5'
-                              }`}
-                            >
-                              <ThumbsDown className="w-3.5 h-3.5" />
-                            </button>
+                        {(msg.traceId || msg.latency || onPlayTts) && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 border-t border-[#1e1e28] bg-[#0f0f14]">
+                            <div className="flex items-center gap-2 text-[10px] text-zinc-500 font-mono">
+                              {msg.latency?.sttMs !== undefined && (
+                                <span>STT {msg.latency.sttMs}ms</span>
+                              )}
+                              {msg.latency?.agentMs !== undefined && (
+                                <span>Agent {msg.latency.agentMs}ms</span>
+                              )}
+                              {msg.latency?.ttsMs !== undefined && (
+                                <span>TTS {msg.latency.ttsMs}ms</span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              {onPlayTts && (() => {
+                                const isThisLoadingOrSpeaking = speakingMessageId === msg.id;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => onPlayTts(msg.id, msg.content)}
+                                    title={
+                                      isThisLoadingOrSpeaking
+                                        ? 'Interrupt / stop speech'
+                                        : 'Listen with Sarvam Voice (Hinglish/English)'
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] transition-colors ${
+                                      isThisLoadingOrSpeaking
+                                        ? 'bg-[#f0264c]/20 text-rose-300'
+                                        : 'text-zinc-400 hover:text-white hover:bg-white/5'
+                                    }`}
+                                  >
+                                    {isThisLoadingOrSpeaking ? (
+                                      <Square className="w-3 h-3 fill-rose-300" />
+                                    ) : (
+                                      <Volume2 className="w-3.5 h-3.5" />
+                                    )}
+                                    {isThisLoadingOrSpeaking
+                                      ? isSpeaking
+                                        ? 'Stop'
+                                        : 'Loading...'
+                                      : 'Speak'}
+                                  </button>
+                                );
+                              })()}
+                              {msg.traceId && onFeedback && (
+                                <>
+                                  <span className="text-[10px] text-zinc-500 ml-1">Rate:</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => onFeedback(msg.id, msg.traceId!, 1)}
+                                    title="Good response"
+                                    className={`p-1 rounded-lg transition-colors ${
+                                      msg.feedback === 1
+                                        ? 'bg-emerald-500/20 text-emerald-400'
+                                        : 'text-zinc-500 hover:text-emerald-400 hover:bg-white/5'
+                                    }`}
+                                  >
+                                    <ThumbsUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onFeedback(msg.id, msg.traceId!, 0)}
+                                    title="Needs improvement"
+                                    className={`p-1 rounded-lg transition-colors ${
+                                      msg.feedback === 0
+                                        ? 'bg-rose-500/20 text-rose-400'
+                                        : 'text-zinc-500 hover:text-rose-400 hover:bg-white/5'
+                                    }`}
+                                  >
+                                    <ThumbsDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -551,18 +712,34 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               />
               <button
                 type="button"
-                title="Voice input (bonus phase)"
-                className="w-8 h-8 rounded-full hover:bg-white/5 flex items-center justify-center text-zinc-400"
+                onClick={onToggleRecording}
+                title={isRecording ? 'Stop recording & transcribe' : 'Speak in English, Hindi or Hinglish (Sarvam STT)'}
+                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                  isRecording
+                    ? 'bg-rose-600 text-white animate-pulse'
+                    : 'bg-[#1f1f28] hover:bg-[#2a2a36] text-zinc-300'
+                }`}
               >
-                <Mic className="w-4 h-4" />
+                {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
               </button>
-              <button
-                type="submit"
-                disabled={isThinking || !input.trim()}
-                className="w-9 h-9 rounded-full bg-[#f0264c] hover:bg-[#d91d41] disabled:opacity-40 flex items-center justify-center text-white shrink-0 transition-colors"
-              >
-                <ArrowUp className="w-4 h-4" />
-              </button>
+              {isThinking && onStopAll ? (
+                <button
+                  type="button"
+                  onClick={onStopAll}
+                  title="Stop agent execution"
+                  className="w-9 h-9 rounded-full bg-rose-600 hover:bg-rose-500 flex items-center justify-center text-white shrink-0 transition-colors"
+                >
+                  <Square className="w-3.5 h-3.5 fill-white" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={isThinking || !input.trim()}
+                  className="w-9 h-9 rounded-full bg-[#f0264c] hover:bg-[#d91d41] disabled:opacity-40 flex items-center justify-center text-white shrink-0 transition-colors"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+              )}
             </form>
           </div>
         </div>

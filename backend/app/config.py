@@ -33,5 +33,10 @@ class Settings(BaseSettings):
     LANGFUSE_BASE_URL: str = "https://us.cloud.langfuse.com"
     LANGFUSE_HOST: str = "https://us.cloud.langfuse.com"
 
+    SARVAM_API_KEY: str = ""
+    SARVAM_TTS_MODEL: str = "bulbul:v3"
+    SARVAM_TTS_SPEAKER: str = "shubh"
+    SARVAM_STT_MODEL: str = "saarika:v2.5"
+
 
 settings = Settings()

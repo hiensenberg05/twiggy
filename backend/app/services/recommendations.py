@@ -70,28 +70,39 @@ def get_personalized_recommendations(
     cart = get_or_create_cart(db, user.id)
     q_low = (query or "").strip().lower()
 
-    # Parse natural-language constraints from query if caller didn't pass explicit args
+    # Parse natural-language constraints (English + Hinglish) from query if caller didn't pass explicit args
     if max_price is None:
-        m_budget = re.search(r"(?:under|below|within|max|<=?)\s*₹?\s*(\d{2,5})", q_low)
-        effective_max_price = int(m_budget.group(1)) if m_budget else profile.budget
+        m_budget = re.search(
+            r"(?:under|below|within|max|<=?)\s*₹?\s*(\d{2,5})|₹?\s*(\d{2,5})\s*(?:ke\s+andar|tak|se\s+kam|budget)",
+            q_low,
+        )
+        effective_max_price = (
+            int(m_budget.group(1) or m_budget.group(2)) if m_budget else profile.budget
+        )
     else:
         effective_max_price = max_price
 
     if max_eta is None:
-        m_eta = re.search(r"(?:in|within|under)\s*(\d{1,3})\s*(?:min|mins|minutes)", q_low)
-        effective_max_eta = int(m_eta.group(1)) if m_eta else None
+        m_eta = re.search(
+            r"(?:in|within|under)\s*(\d{1,3})\s*(?:min|mins|minutes)|(\d{1,3})\s*(?:min|mins|minutes?)\s*(?:mein|me|ke\s+andar)",
+            q_low,
+        )
+        effective_max_eta = int(m_eta.group(1) or m_eta.group(2)) if m_eta else None
     else:
         effective_max_eta = max_eta
 
-    wants_spicy = bool(re.search(r"\b(spicy|hot|teekha|mirchi|fiery)\b", q_low))
-    wants_mild = bool(re.search(r"\b(mild|light|less spicy|not spicy|subtle)\b", q_low))
+    wants_spicy = bool(re.search(r"\b(spicy|hot|teekha|tikha|mirchi|fiery|masaledar|chatpata)\b", q_low))
+    wants_mild = bool(re.search(r"\b(mild|light|less spicy|not spicy|subtle|halka|kam teekha|sada)\b", q_low))
     effective_min_spice = min_spice if min_spice is not None else (3 if wants_spicy else None)
     effective_max_spice = max_spice if max_spice is not None else (2 if wants_mild else None)
 
-    # Extra allergen mentions in the prompt text
+    # Extra allergen mentions in the prompt text (English + Hinglish)
     blocked_allergens = [a.lower() for a in (profile.allergens or [])]
     for alg in ("peanut", "dairy", "gluten", "shellfish", "egg", "soy", "tree_nut"):
-        if re.search(rf"\b(?:no|without|avoid|allergic to)\s+{alg}s?\b", q_low):
+        if re.search(
+            rf"\b(?:no|without|avoid|allergic to|bina|mat daalna)\s+{alg}s?\b|\b{alg}s?\s+(?:bina|mat|nahi|nhi)\b",
+            q_low,
+        ):
             if alg not in blocked_allergens:
                 blocked_allergens.append(alg)
 

@@ -10,6 +10,7 @@ __pycache__/
 venv/
 .pytest_cache/
 *.egg-info/
+.cognee_data/
 
 # Node / Frontend
 node_modules/

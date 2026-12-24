@@ -121,3 +121,61 @@ class AddToCartRequest(BaseModel):
 class PlaceOrderRequest(BaseModel):
     confirmation_id: str
     extra_approved: bool = False
+
+
+class ConversationCreateRequest(BaseModel):
+    title: str = Field(default="New conversation", min_length=1, max_length=120)
+
+
+class ConversationOut(BaseModel):
+    id: str
+    title: str
+    message_count: int = 0
+    last_message: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class ChatMessageOut(BaseModel):
+    id: str
+    conversation_id: str
+    role: str
+    content: str
+    trace_id: str | None = None
+    feedback: int | None = None
+    metadata: dict = Field(default_factory=dict)
+    created_at: str
+
+
+class MemoryOut(BaseModel):
+    id: str
+    memory_type: str
+    scope: str
+    polarity: str
+    source: str
+    confidence: float
+    text: str
+    dish_name: str | None = None
+    restaurant_id: str | None = None
+    restaurant_name: str | None = None
+    cuisine: str | None = None
+    attribute: str | None = None
+    reason: str | None = None
+    cognee_synced: bool = False
+    created_at: str
+    last_confirmed_at: str
+
+
+class MemoryCreateRequest(BaseModel):
+    text: str = Field(..., min_length=3, max_length=400)
+    memory_type: Literal["semantic", "episodic", "conversational"] = "semantic"
+    scope: Literal["dish", "restaurant", "cuisine", "attribute"] = "attribute"
+    polarity: Literal["like", "dislike"] = "like"
+    source: Literal["explicit", "inferred"] = "explicit"
+    confidence: float = Field(default=0.9, ge=0.1, le=1.0)
+    dish_name: str | None = None
+    restaurant_id: str | None = None
+    restaurant_name: str | None = None
+    cuisine: str | None = None
+    attribute: str | None = None
+    reason: str | None = None

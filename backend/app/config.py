@@ -38,5 +38,28 @@ class Settings(BaseSettings):
     SARVAM_TTS_SPEAKER: str = "shubh"
     SARVAM_STT_MODEL: str = "saarika:v2.5"
 
+    # Cognee long-term conversational memory (feature-flagged, graceful fallback)
+    COGNEE_ENABLED: bool = False
+    COGNEE_LLM_PROVIDER: str = "custom"
+    COGNEE_LLM_MODEL: str = "groq/openai/gpt-oss-20b"
+    COGNEE_EMBEDDING_PROVIDER: str = "fastembed"
+    COGNEE_EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
+    COGNEE_EMBEDDING_DIMENSIONS: int = 384
+    COGNEE_RECALL_TIMEOUT_MS: int = 2000
+    COGNEE_MAX_RECALL_TOKENS: int = 120
+    COGNEE_MAX_RECALL_ITEMS: int = 5
+    COGNEE_STORAGE_DIR: str = ""
+
+    # Experimental soft-memory weights for get_recommendations() — calibrate via evals
+    MEMORY_WEIGHT_DISH_LIKE: float = 10.0
+    MEMORY_WEIGHT_DISH_DISLIKE: float = -12.0
+    MEMORY_WEIGHT_RESTAURANT_LIKE: float = 6.0
+    MEMORY_WEIGHT_RESTAURANT_DISLIKE: float = -8.0
+    MEMORY_WEIGHT_CUISINE_LIKE: float = 6.0
+    MEMORY_WEIGHT_CUISINE_DISLIKE: float = -8.0
+    MEMORY_WEIGHT_ATTRIBUTE_LIKE: float = 6.0
+    MEMORY_WEIGHT_ATTRIBUTE_DISLIKE: float = -8.0
+    MEMORY_RECENCY_HALF_LIFE_DAYS: float = 30.0
+
 
 settings = Settings()

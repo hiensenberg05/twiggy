@@ -6,6 +6,8 @@ export type VoiceWsEvent =
       user_message: string;
       reply: string;
       trace_id?: string | null;
+      conversation_id?: string | null;
+      conversation_title?: string | null;
       latency_ms?: number;
       stt_latency_ms?: number | null;
       language_code?: string;

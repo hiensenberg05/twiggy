@@ -1,4 +1,13 @@
-import type { ChatMessage, Dish, McpToken, Restaurant, ToolTraceStep, UserProfile } from '../types';
+import type {
+  ChatMessage,
+  ConversationSummary,
+  Dish,
+  McpToken,
+  MemoryItem,
+  Restaurant,
+  ToolTraceStep,
+  UserProfile,
+} from '../types';
 
 const TOKEN_STORAGE_KEY = 'twiggy_auth_jwt';
 
@@ -147,12 +156,15 @@ export async function apiSendGenieChat(params: {
   message: string;
   history: ChatMessage[];
   restaurants: Restaurant[];
+  conversationId?: string | null;
   signal?: AbortSignal;
-}): Promise<ChatMessage> {
+}): Promise<ChatMessage & { conversationId?: string; conversationTitle?: string }> {
   const jwt = await ensureBackendToken(params.profile);
   const res = await apiFetch<{
     reply: string;
     trace_id?: string | null;
+    conversation_id?: string;
+    conversation_title?: string;
     latency_ms?: number;
     steps: ToolTraceStep[];
     dishes: Array<Dish & { restaurant_name?: string }>;
@@ -163,6 +175,7 @@ export async function apiSendGenieChat(params: {
       method: 'POST',
       body: JSON.stringify({
         message: params.message,
+        conversation_id: params.conversationId || undefined,
         history: params.history.slice(-8).map((m) => ({
           role: m.role,
           content: m.content,
@@ -187,11 +200,111 @@ export async function apiSendGenieChat(params: {
     timestamp: Date.now(),
     content: res.reply,
     traceId: res.trace_id || undefined,
+    conversationId: res.conversation_id,
+    conversationTitle: res.conversation_title,
     latency: res.latency_ms ? { agentMs: res.latency_ms } : undefined,
     steps: res.steps,
     dishes: dishCards.length > 0 ? dishCards : undefined,
     warning: res.warning || undefined,
   };
+}
+
+export async function apiFetchConversations(profile: UserProfile): Promise<ConversationSummary[]> {
+  const jwt = await ensureBackendToken(profile);
+  const rows = await apiFetch<
+    Array<{
+      id: string;
+      title: string;
+      message_count: number;
+      last_message: string | null;
+      created_at: string;
+      updated_at: string;
+    }>
+  >('/api/conversations', {}, jwt);
+  return rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    messageCount: r.message_count,
+    lastMessage: r.last_message,
+    createdAt: new Date(r.created_at).getTime(),
+    updatedAt: new Date(r.updated_at).getTime(),
+  }));
+}
+
+export async function apiFetchConversationMessages(
+  profile: UserProfile,
+  conversationId: string,
+  restaurants: Restaurant[],
+): Promise<ChatMessage[]> {
+  const jwt = await ensureBackendToken(profile);
+  const rows = await apiFetch<
+    Array<{
+      id: string;
+      conversation_id: string;
+      role: 'user' | 'assistant';
+      content: string;
+      trace_id: string | null;
+      feedback: number | null;
+      metadata: {
+        steps?: ToolTraceStep[];
+        dishes?: Array<Dish>;
+        warning?: string | null;
+        latency_ms?: number;
+      };
+      created_at: string;
+    }>
+  >(`/api/conversations/${conversationId}/messages`, {}, jwt);
+  const restMap = new Map(restaurants.map((r) => [r.id, r]));
+  return rows.map((m) => {
+    const dishCards = (m.metadata?.dishes || [])
+      .map((d) => {
+        const restaurant = restMap.get(d.restaurant_id);
+        return restaurant ? { dish: d, restaurant } : null;
+      })
+      .filter((x): x is { dish: Dish; restaurant: Restaurant } => Boolean(x));
+    return {
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      timestamp: new Date(m.created_at).getTime(),
+      traceId: m.trace_id || undefined,
+      feedback: m.feedback === 1 ? 1 : m.feedback === 0 ? 0 : undefined,
+      latency: m.metadata?.latency_ms ? { agentMs: m.metadata.latency_ms } : undefined,
+      steps: m.metadata?.steps && m.metadata.steps.length > 0 ? m.metadata.steps : undefined,
+      dishes: dishCards.length > 0 ? dishCards : undefined,
+      warning: m.metadata?.warning || undefined,
+    };
+  });
+}
+
+export async function apiDeleteConversation(
+  profile: UserProfile,
+  conversationId: string,
+): Promise<void> {
+  const jwt = await ensureBackendToken(profile);
+  await apiFetch(`/api/conversations/${conversationId}`, { method: 'DELETE' }, jwt);
+}
+
+export async function apiFetchMemories(profile: UserProfile): Promise<MemoryItem[]> {
+  const jwt = await ensureBackendToken(profile);
+  return apiFetch<MemoryItem[]>('/api/profile/memories', {}, jwt);
+}
+
+export async function apiDeleteMemory(profile: UserProfile, memoryId: string): Promise<void> {
+  const jwt = await ensureBackendToken(profile);
+  await apiFetch(`/api/profile/memories/${memoryId}`, { method: 'DELETE' }, jwt);
+}
+
+export async function apiClearAllMemories(profile: UserProfile): Promise<void> {
+  const jwt = await ensureBackendToken(profile);
+  await apiFetch('/api/profile/memories', { method: 'DELETE' }, jwt);
+}
+
+export async function apiImproveMemories(
+  profile: UserProfile,
+): Promise<{ ok: boolean; reason?: string }> {
+  const jwt = await ensureBackendToken(profile);
+  return apiFetch('/api/profile/memories/improve', { method: 'POST' }, jwt);
 }
 
 export interface BackendCartItem {

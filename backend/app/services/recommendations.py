@@ -15,6 +15,7 @@ import re
 from typing import Any
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models.entities import Dish, Order, Restaurant, User
 from app.services.commerce import (
     check_diet_allowed,
@@ -24,6 +25,7 @@ from app.services.commerce import (
     get_or_create_profile,
     sanitize_description,
 )
+from app.services.memory import extract_memory_signals_for_user
 
 TIME_CUISINE_BOOST: dict[str, set[str]] = {
     "breakfast": {"South Indian", "Healthy"},
@@ -65,10 +67,16 @@ def get_personalized_recommendations(
     max_spice: int | None = None,
     max_eta: int | None = None,
     limit: int = 5,
+    memory_signals: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     profile = get_or_create_profile(db, user)
     cart = get_or_create_cart(db, user.id)
     q_low = (query or "").strip().lower()
+    if memory_signals is None:
+        try:
+            memory_signals = extract_memory_signals_for_user(db, user.id)
+        except Exception:
+            memory_signals = []
 
     # Parse natural-language constraints (English + Hinglish) from query if caller didn't pass explicit args
     if max_price is None:
@@ -227,6 +235,83 @@ def get_personalized_recommendations(
             score += 10
             reasons.append(f"Extra spicy ({d.spice_level}/5)")
 
+        # Fifth memory layer: experimental soft-preference nudges (strictly after hard guardrails)
+        memory_delta = 0.0
+        dish_low = d.name.lower()
+        rest_low = r.name.lower()
+        cuis_low = r.cuisine.lower()
+        for sig in memory_signals:
+            w = float(sig.get("effective_weight", 1.0))
+            scope = sig.get("scope")
+            is_like = sig.get("polarity") == "like"
+            matched = False
+            delta = 0.0
+
+            if scope == "dish" and sig.get("dish_name"):
+                s_dish = sig["dish_name"]
+                if s_dish in dish_low:
+                    s_rid = sig.get("restaurant_id")
+                    s_rname = sig.get("restaurant_name")
+                    # Dish-specific feedback tied to a restaurant ONLY affects that restaurant!
+                    if s_rid or s_rname:
+                        rest_hit = (s_rid and s_rid == r.id) or (s_rname and s_rname in rest_low)
+                        if rest_hit:
+                            matched = True
+                            delta = (settings.MEMORY_WEIGHT_DISH_LIKE if is_like else settings.MEMORY_WEIGHT_DISH_DISLIKE) * w
+                    else:
+                        matched = True
+                        delta = (settings.MEMORY_WEIGHT_DISH_LIKE if is_like else settings.MEMORY_WEIGHT_DISH_DISLIKE) * w
+            elif scope == "restaurant":
+                s_rid = sig.get("restaurant_id")
+                s_rname = sig.get("restaurant_name")
+                if (s_rid and s_rid == r.id) or (s_rname and s_rname in rest_low):
+                    matched = True
+                    delta = (settings.MEMORY_WEIGHT_RESTAURANT_LIKE if is_like else settings.MEMORY_WEIGHT_RESTAURANT_DISLIKE) * w
+            elif scope == "cuisine" and sig.get("cuisine") and sig["cuisine"] in cuis_low:
+                matched = True
+                delta = (settings.MEMORY_WEIGHT_CUISINE_LIKE if is_like else settings.MEMORY_WEIGHT_CUISINE_DISLIKE) * w
+            elif scope == "attribute" and sig.get("attribute"):
+                attr = sig["attribute"]
+                if attr == "spicy":
+                    if (is_like and d.spice_level >= 4) or (not is_like and d.spice_level >= 4):
+                        matched = True
+                        delta = (settings.MEMORY_WEIGHT_ATTRIBUTE_LIKE if is_like else settings.MEMORY_WEIGHT_ATTRIBUTE_DISLIKE) * w
+                elif attr == "mild":
+                    if is_like and d.spice_level <= 2:
+                        matched = True
+                        delta = settings.MEMORY_WEIGHT_ATTRIBUTE_LIKE * w
+                elif attr == "quick":
+                    if is_like and eta <= 25:
+                        matched = True
+                        delta = settings.MEMORY_WEIGHT_ATTRIBUTE_LIKE * w
+                elif attr == "crispy":
+                    if any(k in dish_low for k in ("dosa", "vada", "bhature", "samosa", "roll", "chaat", "puri")):
+                        matched = True
+                        delta = (settings.MEMORY_WEIGHT_ATTRIBUTE_LIKE if is_like else settings.MEMORY_WEIGHT_ATTRIBUTE_DISLIKE) * w
+                elif attr == "oily":
+                    if any(k in dish_low for k in ("bhature", "fry", "fried", "biryani", "paratha", "pakora", "butter")):
+                        matched = True
+                        delta = (settings.MEMORY_WEIGHT_ATTRIBUTE_LIKE if is_like else settings.MEMORY_WEIGHT_ATTRIBUTE_DISLIKE) * w
+                elif attr == "sweet":
+                    if _is_dessert(d.name):
+                        matched = True
+                        delta = (settings.MEMORY_WEIGHT_ATTRIBUTE_LIKE if is_like else settings.MEMORY_WEIGHT_ATTRIBUTE_DISLIKE) * w
+                elif attr == "light" or attr == "healthy":
+                    if cuis_low == "healthy" or any(k in dish_low for k in ("idli", "soup", "salad", "khichdi", "bowl", "dal")):
+                        matched = True
+                        delta = (settings.MEMORY_WEIGHT_ATTRIBUTE_LIKE if is_like else settings.MEMORY_WEIGHT_ATTRIBUTE_DISLIKE) * w
+
+            if matched and abs(delta) > 0.01:
+                memory_delta += delta
+                if is_like:
+                    reasons.append(f"Matched memory: {sig.get('reason', 'preference')}")
+                else:
+                    reasons.append(f"Adjusted: {sig.get('reason', 'past feedback')}")
+
+        # Cap total memory nudge so soft preferences never drown out relevance or order history
+        memory_delta = max(-18.0, min(16.0, memory_delta))
+        score += memory_delta
+
         if not reasons:
             reasons.append(f"Top-rated {r.cuisine} pick")
 
@@ -288,6 +373,7 @@ def get_personalized_recommendations(
         "meal_period": period,
         "cart_restaurant_id": cart_rest_id,
         "past_orders_considered": len(past_orders),
+        "memory_signals_applied": len(memory_signals),
         "keyword_blocked": bool(blocked_reason),
         "message": blocked_reason,
         "count": len(results),

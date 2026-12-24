@@ -97,9 +97,25 @@ export function isDishAllowedByDiet(dish: Dish, diet: DietType): boolean {
   return true;
 }
 
+function editDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const curr = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr.push(Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost));
+    }
+    prev = curr;
+  }
+  return prev[b.length];
+}
+
 export function getAllergenConflicts(dish: Dish, userAllergens: string[]): string[] {
   const dishAllergens = new Set(dish.allergens.map((a) => a.trim().toLowerCase().replace(/_/g, ' ')));
   const dishNameNorm = dish.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+  const dishWords = dishNameNorm.split(/\s+/).filter((w) => w.length >= 4);
   const conflicts: string[] = [];
 
   for (const raw of userAllergens) {
@@ -113,6 +129,13 @@ export function getAllergenConflicts(dish: Dish, userAllergens: string[]): strin
     const regex = new RegExp(`\\b${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\w*\\b`, 'i');
     if (stem && regex.test(dishNameNorm)) {
       conflicts.push(raw.trim().toLowerCase());
+      continue;
+    }
+    if (!stem.includes(' ') && stem.length >= 5) {
+      const maxDist = stem.length <= 6 ? 1 : 2;
+      if (dishWords.some((w) => editDistance(stem, w) <= maxDist)) {
+        conflicts.push(raw.trim().toLowerCase());
+      }
     }
   }
   return Array.from(new Set(conflicts));

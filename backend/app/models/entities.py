@@ -225,3 +225,83 @@ class OrderEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     order: Mapped["Order"] = relationship(back_populates="events")
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(120), nullable=False, default="New conversation")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, index=True
+    )
+
+    messages: Mapped[list["ChatMessageRecord"]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        order_by="ChatMessageRecord.created_at",
+    )
+
+
+class ChatMessageRecord(Base):
+    __tablename__ = "chat_messages"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("conversations.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)  # user | assistant
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    feedback: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 1 | 0 | None
+    metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+    conversation: Mapped["Conversation"] = relationship(back_populates="messages")
+
+
+class UserMemoryRecord(Base):
+    """Structured index for soft conversational memories (mirrors Cognee graph entries).
+
+    Strictly secondary to UserProfile and hard guardrails; scoped by user_id.
+    Supports dish-specific negative feedback, explicit vs inferred confidence,
+    recency decay, deduplication, and clean forget() operations.
+    """
+
+    __tablename__ = "user_memories"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    memory_type: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="semantic"
+    )  # semantic | episodic | conversational
+    scope: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="attribute"
+    )  # dish | restaurant | cuisine | attribute
+    polarity: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="like"
+    )  # like | dislike
+    source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="explicit"
+    )  # explicit | inferred
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.9)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    norm_key: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    dish_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    restaurant_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    restaurant_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    cuisine: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    attribute: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    cognee_data_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

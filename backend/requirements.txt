@@ -13,3 +13,5 @@ pytest>=8.3.4
 fastmcp>=2.0.0
 groq>=0.15.0
 langfuse>=3.0.0
+# 5th memory layer (enabled via COGNEE_ENABLED=true in .env)
+cognee[groq,fastembed]>=1.6.0

@@ -149,3 +149,31 @@ export interface McpToken {
   expiresAt: number;
   revoked: boolean;
 }
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  messageCount: number;
+  lastMessage?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MemoryItem {
+  id: string;
+  memory_type: 'semantic' | 'episodic' | 'conversational' | string;
+  scope: 'dish' | 'restaurant' | 'cuisine' | 'attribute' | string;
+  polarity: 'like' | 'dislike' | string;
+  source: 'explicit' | 'inferred' | string;
+  confidence: number;
+  text: string;
+  dish_name?: string | null;
+  restaurant_id?: string | null;
+  restaurant_name?: string | null;
+  cuisine?: string | null;
+  attribute?: string | null;
+  reason?: string | null;
+  cognee_synced: boolean;
+  created_at: string;
+  last_confirmed_at: string;
+}

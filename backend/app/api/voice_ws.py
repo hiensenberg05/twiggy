@@ -9,6 +9,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.agent.genie import run_genie_agent
 from app.auth.security import resolve_user_from_token
 from app.database.session import SessionLocal
+from app.services.chat_history import append_message, get_or_create_conversation
 from app.services.voice import synthesize_speech, transcribe_audio
 
 ws_router = APIRouter()
@@ -91,9 +92,41 @@ async def voice_websocket(websocket: WebSocket):
                     return
 
             history = payload.get("history") or []
+            conv_id = payload.get("conversation_id")
+            conv = None
+            if conv_id or kind in ("audio", "text"):
+                try:
+                    conv = get_or_create_conversation(
+                        turn_db, turn_user, conversation_id=conv_id, seed_title=user_message
+                    )
+                    append_message(turn_db, turn_user, conv, role="user", content=user_message)
+                except Exception:
+                    conv = None
+
             agent_res = await asyncio.to_thread(
                 run_genie_agent, turn_db, turn_user, user_message, history
             )
+            if conv is not None:
+                try:
+                    append_message(
+                        turn_db,
+                        turn_user,
+                        conv,
+                        role="assistant",
+                        content=agent_res.get("reply", ""),
+                        trace_id=agent_res.get("trace_id"),
+                        metadata={
+                            "steps": agent_res.get("steps") or [],
+                            "dishes": agent_res.get("dishes") or [],
+                            "warning": agent_res.get("warning"),
+                            "latency_ms": agent_res.get("latency_ms"),
+                            "memory": agent_res.get("memory"),
+                        },
+                    )
+                    agent_res["conversation_id"] = conv.id
+                    agent_res["conversation_title"] = conv.title
+                except Exception:
+                    pass
             await websocket.send_json(
                 {
                     "type": "agent",

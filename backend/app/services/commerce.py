@@ -80,10 +80,29 @@ def _normalize_allergen_term(term: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (term or "").strip().lower()).strip()
 
 
+def _edit_distance(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if abs(len(a) - len(b)) > 2:
+        return 3
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        curr = [i]
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            curr.append(min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+
 def get_allergen_conflicts(dish: Dish, user_allergens: list[str]) -> list[str]:
-    """Match structured dish allergens AND simple dish-name keyword matching for custom allergens."""
+    """Match structured dish allergens + keyword & typo-tolerant fuzzy matching for custom allergens.
+
+    Safely catches typos like 'panner' -> 'paneer', 'musroom' -> 'mushroom', 'prawnn' -> 'prawn'.
+    """
     dish_allergens = {_normalize_allergen_term(str(a)) for a in (dish.allergens or [])}
     dish_name_norm = f" {_normalize_allergen_term(dish.name)} "
+    dish_words = [w for w in dish_name_norm.split() if len(w) >= 4]
     conflicts: set[str] = set()
 
     for raw in (user_allergens or []):
@@ -94,10 +113,16 @@ def get_allergen_conflicts(dish: Dish, user_allergens: list[str]) -> list[str]:
         if alg in dish_allergens:
             conflicts.add(raw.strip().lower())
             continue
-        # 2. Simple word/plural match against dish name (for custom allergens like 'mushroom', 'sesame', 'prawn')
+        # 2. Exact stem/prefix word match against dish name
         stem = alg[:-1] if len(alg) > 4 and alg.endswith("s") else alg
         if stem and re.search(rf"\b{re.escape(stem)}\w*\b", dish_name_norm):
             conflicts.add(raw.strip().lower())
+            continue
+        # 3. Typo-tolerant fuzzy match for single-word custom allergens (e.g. 'panner' -> 'paneer')
+        if " " not in stem and len(stem) >= 5:
+            max_dist = 1 if len(stem) <= 6 else 2
+            if any(_edit_distance(stem, w) <= max_dist for w in dish_words):
+                conflicts.add(raw.strip().lower())
 
     return sorted(conflicts)
 

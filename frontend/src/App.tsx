@@ -5,8 +5,10 @@ import type {
   CartAddon,
   CartItem,
   ChatMessage,
+  ConversationSummary,
   Dish,
   McpToken,
+  MemoryItem,
   Order,
   OrderConfirmation,
   OrderStatus,
@@ -25,10 +27,17 @@ import {
   apiAddCartItem,
   apiAdvanceOrder,
   apiCancelOrder,
+  apiClearAllMemories,
   apiCreateMcpToken,
+  apiDeleteConversation,
+  apiDeleteMemory,
   apiFetchCart,
+  apiFetchConversationMessages,
+  apiFetchConversations,
   apiFetchMcpTokens,
+  apiFetchMemories,
   apiFetchOrders,
+  apiImproveMemories,
   apiLogin,
   apiPlaceOrder,
   apiPreviewOrder,
@@ -111,6 +120,9 @@ export default function App() {
   );
   const [orders, setOrders] = useState<Order[]>(() => readStorage('twiggy_orders', []));
   const [tokens, setTokens] = useState<McpToken[]>(() => readStorage('twiggy_tokens', []));
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MSG]);
   const [isThinking, setIsThinking] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
@@ -267,9 +279,32 @@ export default function App() {
     }
   };
 
+  const syncConversationsFromBackend = async () => {
+    if (!profile.loggedIn) return;
+    try {
+      const list = await apiFetchConversations(profile);
+      setConversations(list);
+    } catch {
+      // Backend offline — keep local list
+    }
+  };
+
+  const syncMemoriesFromBackend = async () => {
+    if (!profile.loggedIn) return;
+    try {
+      const list = await apiFetchMemories(profile);
+      setMemories(list);
+    } catch {
+      // Backend offline — keep local list
+    }
+  };
+
   useEffect(() => {
     if (page === 'cart' || page === 'chat') {
       void syncCartFromBackend();
+    }
+    if (page === 'chat') {
+      void syncConversationsFromBackend();
     }
     if (page === 'orders') {
       void syncOrdersFromBackend();
@@ -280,8 +315,9 @@ export default function App() {
           if (remoteTokens.length > 0) setTokens(remoteTokens);
         })
         .catch(() => {});
+      void syncMemoriesFromBackend();
     }
-  }, [page, restaurants.length, dishes.length]);
+  }, [page, restaurants.length, dishes.length, profile.loggedIn]);
 
   const addToCart = (params: {
     dish: Dish;
@@ -438,6 +474,9 @@ export default function App() {
           ]);
         }
       } else if (ev.type === 'agent') {
+        if (ev.conversation_id && ev.conversation_id !== activeConversationId) {
+          setActiveConversationId(String(ev.conversation_id));
+        }
         const restMap = new Map(restaurants.map((r) => [r.id, r]));
         const dishCards = (ev.dishes as Array<Dish>)
           .map((d) => {
@@ -468,6 +507,7 @@ export default function App() {
         setIsThinking(false);
         void syncCartFromBackend();
         void syncOrdersFromBackend();
+        void syncConversationsFromBackend();
       } else if (ev.type === 'tts') {
         const targetId = ev.message_id || lastAssistantMsgIdRef.current;
         if (targetId) {
@@ -578,25 +618,28 @@ export default function App() {
     activeStreamsRef.current.set(order.orderId, abort);
   };
 
-  const confirmOrder = async (extraApproved: boolean) => {
-    if (!confirmation || cart.length === 0 || placeOrderLockRef.current) return;
+  const confirmOrder = async (extraApproved: boolean): Promise<{ orderId: string } | null> => {
+    if (!confirmation || cart.length === 0 || placeOrderLockRef.current) return null;
     placeOrderLockRef.current = true;
     setIsPlacingOrder(true);
     try {
-      const restName = cart[0].restaurant.name;
       const placed = await apiPlaceOrder(profile, confirmation.confirmationId, extraApproved);
-      void restName;
-      setCart([]);
-      setConfirmation(null);
       await syncOrdersFromBackend();
-      setPage('orders');
-      notify(`Order ${placed.order_id} placed! Click "Track Live in Chat" whenever you want.`);
+      notify(`Order ${placed.order_id} placed!`);
+      return { orderId: placed.order_id };
     } catch (err) {
       notify(err instanceof Error ? `Order blocked: ${err.message}` : 'Failed to place order.');
+      return null;
     } finally {
       placeOrderLockRef.current = false;
       setIsPlacingOrder(false);
     }
+  };
+
+  const finishOrderPaymentFlow = () => {
+    setCart([]);
+    setConfirmation(null);
+    setPage('orders');
   };
 
   const advanceOrder = async (orderId: string) => {
@@ -674,8 +717,65 @@ export default function App() {
     setCart([]);
     setOrders([]);
     setTokens([]);
+    setConversations([]);
+    setActiveConversationId(null);
+    setMemories([]);
+    setMessages([WELCOME_MSG]);
     setConfirmation(null);
     notify('Logged out cleanly.');
+  };
+
+  const handleSelectConversation = async (conversationId: string) => {
+    try {
+      const loaded = await apiFetchConversationMessages(profile, conversationId, restaurants);
+      setActiveConversationId(conversationId);
+      setMessages(loaded.length > 0 ? loaded : [WELCOME_MSG]);
+    } catch (err) {
+      notify(err instanceof Error ? `Could not load chat: ${err.message}` : 'Failed to load chat.');
+    }
+  };
+
+  const handleDeleteConversation = async (conversationId: string) => {
+    try {
+      await apiDeleteConversation(profile, conversationId);
+      setConversations((prev) => prev.filter((c) => c.id !== conversationId));
+      if (activeConversationId === conversationId) {
+        setActiveConversationId(null);
+        setMessages([WELCOME_MSG]);
+      }
+      notify('Conversation deleted.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to delete conversation.');
+    }
+  };
+
+  const handleDeleteMemory = async (memoryId: string) => {
+    try {
+      await apiDeleteMemory(profile, memoryId);
+      setMemories((prev) => prev.filter((m) => m.id !== memoryId));
+      notify('Memory forgotten.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to delete memory.');
+    }
+  };
+
+  const handleClearMemories = async () => {
+    try {
+      await apiClearAllMemories(profile);
+      setMemories([]);
+      notify('All conversational memories cleared.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to clear memories.');
+    }
+  };
+
+  const handleImproveMemories = async () => {
+    try {
+      const res = await apiImproveMemories(profile);
+      notify(res.ok ? 'Cognee memory graph improved.' : `Improve skipped: ${res.reason || 'Cognee disabled'}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to improve memory graph.');
+    }
   };
 
   const stopAudioOnly = () => {
@@ -865,14 +965,19 @@ export default function App() {
         message: text,
         history: nextHistory,
         restaurants,
+        conversationId: activeConversationId,
         signal: controller.signal,
       });
+      if (reply.conversationId && reply.conversationId !== activeConversationId) {
+        setActiveConversationId(reply.conversationId);
+      }
       const enriched: ChatMessage = sttMeta
         ? { ...reply, latency: { ...reply.latency, sttMs: sttMeta.sttMs } }
         : reply;
       setMessages((prev) => [...prev, enriched]);
       await syncCartFromBackend();
       await syncOrdersFromBackend();
+      void syncConversationsFromBackend();
       if (voiceReplyEnabled) {
         void playTtsForMessage(enriched.id, enriched.content, sttMeta?.lang || 'hi-IN');
       }
@@ -1106,6 +1211,10 @@ export default function App() {
           <ChatPage
             profile={profile}
             messages={messages}
+            conversations={conversations}
+            activeConversationId={activeConversationId}
+            onSelectConversation={(id) => void handleSelectConversation(id)}
+            onDeleteConversation={(id) => void handleDeleteConversation(id)}
             cart={cart}
             isThinking={isThinking}
             isRecording={isRecording}
@@ -1121,7 +1230,10 @@ export default function App() {
             onStopAll={stopAll}
             onPlayTts={(id, text) => void playTtsForMessage(id, text)}
             onSendMessage={(text) => void sendMessage(text)}
-            onNewConversation={() => setMessages([WELCOME_MSG])}
+            onNewConversation={() => {
+              setActiveConversationId(null);
+              setMessages([WELCOME_MSG]);
+            }}
             onQuickAdd={quickAdd}
             onSelectDish={(dish, restaurant) => setActiveDish({ dish, restaurant })}
             onNavigate={setPage}
@@ -1175,11 +1287,15 @@ export default function App() {
           <ProfilePage
             profile={profile}
             tokens={tokens}
+            memories={memories}
             onSaveProfile={handleSaveProfile}
             onAuth={handleAuth}
             onLogout={handleLogout}
             onCreateToken={createToken}
             onRevokeToken={revokeToken}
+            onDeleteMemory={handleDeleteMemory}
+            onClearMemories={handleClearMemories}
+            onImproveMemories={handleImproveMemories}
           />
         )}
       </div>
@@ -1232,7 +1348,7 @@ export default function App() {
         />
       )}
 
-      {/* Explicit Confirmation Modal */}
+      {/* Explicit Confirmation + Demo Payment Gateway Modal */}
       {confirmation && cart.length > 0 && (
         <ConfirmOrderModal
           restaurant={cart[0].restaurant}
@@ -1243,6 +1359,7 @@ export default function App() {
           isSubmitting={isPlacingOrder}
           onCancel={() => setConfirmation(null)}
           onConfirm={confirmOrder}
+          onComplete={finishOrderPaymentFlow}
         />
       )}
 

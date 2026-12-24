@@ -26,6 +26,9 @@ from app.models.entities import (
 from app.schemas.common import (
     AddToCartRequest,
     AuthResponse,
+    ChatMessageOut,
+    ConversationCreateRequest,
+    ConversationOut,
     DishOut,
     EvalTokenRequest,
     EvalTokenResponse,
@@ -33,6 +36,8 @@ from app.schemas.common import (
     McpTokenCreateRequest,
     McpTokenCreateResponse,
     McpTokenOut,
+    MemoryCreateRequest,
+    MemoryOut,
     PlaceOrderRequest,
     ProfileOut,
     ProfileUpdateRequest,
@@ -41,6 +46,22 @@ from app.schemas.common import (
 )
 from pydantic import BaseModel
 from app.agent.genie import run_genie_agent
+from app.services.chat_history import (
+    append_message,
+    create_conversation,
+    delete_conversation,
+    get_conversation_messages,
+    get_or_create_conversation,
+    get_recent_history_for_agent,
+    list_conversations,
+)
+from app.services.memory import (
+    forget_all_user_memories,
+    forget_memory,
+    improve_user_memories,
+    list_user_memories,
+    save_memory_record,
+)
 from app.services.recommendations import get_personalized_recommendations
 from app.services.voice import synthesize_speech, transcribe_audio
 from app.services.commerce import (
@@ -445,6 +466,7 @@ def cancel_order(
 class AgentChatRequest(BaseModel):
     message: str
     history: list[dict[str, str]] = []
+    conversation_id: str | None = None
 
 
 class FeedbackRequest(BaseModel):
@@ -453,14 +475,122 @@ class FeedbackRequest(BaseModel):
     comment: str | None = None
 
 
+@router.get("/conversations", response_model=list[ConversationOut])
+def get_conversations(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return list_conversations(db, user)
+
+
+@router.post("/conversations", response_model=ConversationOut)
+def new_conversation(
+    payload: ConversationCreateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    c = create_conversation(db, user, title=payload.title)
+    return ConversationOut(
+        id=c.id,
+        title=c.title,
+        message_count=0,
+        last_message=None,
+        created_at=c.created_at.isoformat(),
+        updated_at=c.updated_at.isoformat(),
+    )
+
+
+@router.get("/conversations/{conversation_id}/messages", response_model=list[ChatMessageOut])
+def get_messages(
+    conversation_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return get_conversation_messages(db, user, conversation_id)
+
+
+@router.delete("/conversations/{conversation_id}")
+def remove_conversation(
+    conversation_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return delete_conversation(db, user, conversation_id)
+
+
+@router.get("/profile/memories", response_model=list[MemoryOut])
+def get_memories(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return list_user_memories(db, user.id)
+
+
+@router.post("/profile/memories", response_model=MemoryOut)
+def add_memory(
+    payload: MemoryCreateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rec = save_memory_record(db, user.id, payload.model_dump(), sync_to_cognee=True)
+    return MemoryOut(
+        id=rec.id,
+        memory_type=rec.memory_type,
+        scope=rec.scope,
+        polarity=rec.polarity,
+        source=rec.source,
+        confidence=round(float(rec.confidence), 2),
+        text=rec.text,
+        dish_name=rec.dish_name,
+        restaurant_id=rec.restaurant_id,
+        restaurant_name=rec.restaurant_name,
+        cuisine=rec.cuisine,
+        attribute=rec.attribute,
+        reason=rec.reason,
+        cognee_synced=bool(rec.cognee_data_id),
+        created_at=rec.created_at.isoformat(),
+        last_confirmed_at=rec.last_confirmed_at.isoformat(),
+    )
+
+
+@router.delete("/profile/memories/{memory_id}")
+def delete_single_memory(
+    memory_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ok = forget_memory(db, user.id, memory_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Memory not found.")
+    return {"id": memory_id, "deleted": True}
+
+
+@router.delete("/profile/memories")
+def clear_all_memories(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    deleted = forget_all_user_memories(db, user.id)
+    return {"deleted": deleted, "ok": True}
+
+
+@router.post("/profile/memories/improve")
+async def trigger_memory_improve(user: User = Depends(get_current_user)):
+    return await asyncio.to_thread(improve_user_memories, user.id)
+
+
 @router.post("/agent/feedback")
 def agent_feedback(
     payload: FeedbackRequest,
     user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
+    from app.models.entities import ChatMessageRecord
     from app.tracing import flush_traces, record_score
 
     val = 1 if payload.value > 0 else 0
+    row = (
+        db.query(ChatMessageRecord)
+        .filter(
+            ChatMessageRecord.user_id == user.id,
+            ChatMessageRecord.trace_id == payload.trace_id,
+        )
+        .first()
+    )
+    if row:
+        row.feedback = val
+        db.commit()
     ok = record_score(
         payload.trace_id,
         name="user_feedback",
@@ -513,7 +643,30 @@ def agent_chat(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return run_genie_agent(db, user, payload.message, payload.history)
+    conv = get_or_create_conversation(
+        db, user, conversation_id=payload.conversation_id, seed_title=payload.message
+    )
+    history = payload.history or get_recent_history_for_agent(db, user, conv.id, limit=8)
+    append_message(db, user, conv, role="user", content=payload.message)
+    result = run_genie_agent(db, user, payload.message, history)
+    append_message(
+        db,
+        user,
+        conv,
+        role="assistant",
+        content=result.get("reply", ""),
+        trace_id=result.get("trace_id"),
+        metadata={
+            "steps": result.get("steps") or [],
+            "dishes": result.get("dishes") or [],
+            "warning": result.get("warning"),
+            "latency_ms": result.get("latency_ms"),
+            "memory": result.get("memory"),
+        },
+    )
+    result["conversation_id"] = conv.id
+    result["conversation_title"] = conv.title
+    return result
 
 
 @router.post("/agent/chat/stream")
@@ -526,9 +679,31 @@ async def agent_chat_stream(
 
     async def event_gen():
         yield f"event: status\ndata: {json.dumps({'state': 'thinking'})}\n\n"
-        result = await asyncio.to_thread(
-            run_genie_agent, db, user, payload.message, payload.history
+        conv = get_or_create_conversation(
+            db, user, conversation_id=payload.conversation_id, seed_title=payload.message
         )
+        history = payload.history or get_recent_history_for_agent(db, user, conv.id, limit=8)
+        append_message(db, user, conv, role="user", content=payload.message)
+        result = await asyncio.to_thread(
+            run_genie_agent, db, user, payload.message, history
+        )
+        append_message(
+            db,
+            user,
+            conv,
+            role="assistant",
+            content=result.get("reply", ""),
+            trace_id=result.get("trace_id"),
+            metadata={
+                "steps": result.get("steps") or [],
+                "dishes": result.get("dishes") or [],
+                "warning": result.get("warning"),
+                "latency_ms": result.get("latency_ms"),
+                "memory": result.get("memory"),
+            },
+        )
+        result["conversation_id"] = conv.id
+        result["conversation_title"] = conv.title
         for step in result.get("steps", []):
             yield f"event: step\ndata: {json.dumps(step, ensure_ascii=False)}\n\n"
             await asyncio.sleep(0.02)

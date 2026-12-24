@@ -15,6 +15,7 @@ interface ProfilePageProps {
   tokens: McpToken[];
   onSaveProfile: (next: UserProfile) => void;
   onAuth: (mode: 'signup' | 'login', creds: { name: string; email: string; password: string }) => Promise<void>;
+  onLogout: () => void;
   onCreateToken: (label: string) => Promise<{ token: McpToken; rawSecret: string }>;
   onRevokeToken: (id: string) => Promise<void>;
 }
@@ -24,6 +25,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   tokens,
   onSaveProfile,
   onAuth,
+  onLogout,
   onCreateToken,
   onRevokeToken,
 }) => {
@@ -133,8 +135,12 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             [
               { id: 'preferences', label: 'Preferences' },
               { id: 'mcp', label: 'MCP API' },
-              { id: 'signup', label: 'Sign up' },
-              { id: 'login', label: 'Log in' },
+              ...(!profile.loggedIn
+                ? [
+                    { id: 'signup' as const, label: 'Sign up' },
+                    { id: 'login' as const, label: 'Log in' },
+                  ]
+                : []),
             ] as const
           ).map((t) => (
             <button
@@ -149,6 +155,18 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               {t.label}
             </button>
           ))}
+          {profile.loggedIn && (
+            <button
+              type="button"
+              onClick={() => {
+                onLogout();
+                setTab('login');
+              }}
+              className="px-3.5 py-1.5 rounded-full text-xs font-semibold text-rose-300 hover:text-white hover:bg-rose-500/20 transition-colors"
+            >
+              Log out
+            </button>
+          )}
         </div>
       </div>
 

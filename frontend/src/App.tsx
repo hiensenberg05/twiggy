@@ -39,6 +39,7 @@ import {
   apiSignup,
   apiSyncProfile,
   apiUpdateCartQty,
+  setStoredJwt,
   subscribeOrderStream,
 } from './lib/api';
 import { Navbar } from './components/Navbar';
@@ -51,6 +52,7 @@ import { CartPage } from './pages/CartPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { SavedPage } from './pages/SavedPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { AuthGatePage } from './pages/AuthGatePage';
 
 const DEFAULT_PROFILE: UserProfile = {
   name: 'Aarav Mehta',
@@ -490,7 +492,13 @@ export default function App() {
 
   const handleAuth = async (
     mode: 'signup' | 'login',
-    creds: { name: string; email: string; password: string },
+    creds: {
+      name: string;
+      email: string;
+      password: string;
+      city?: string;
+      diet?: UserProfile['diet'];
+    },
   ) => {
     const res =
       mode === 'signup'
@@ -498,9 +506,9 @@ export default function App() {
             name: creds.name,
             email: creds.email,
             password: creds.password,
-            city: profile.city,
+            city: creds.city || profile.city,
             address: profile.address,
-            diet: profile.diet,
+            diet: creds.diet || profile.diet,
             allergens: profile.allergens,
             budget: profile.budget,
           })
@@ -510,9 +518,12 @@ export default function App() {
       ...profile,
       name: res.name,
       email: res.email,
+      city: creds.city || profile.city,
+      diet: creds.diet || profile.diet,
       loggedIn: true,
     };
     setProfile(nextProfile);
+    setPage('discover');
     await syncCartFromBackend();
     await syncOrdersFromBackend();
     try {
@@ -522,6 +533,16 @@ export default function App() {
       // ignore token list failure
     }
     notify(mode === 'signup' ? 'Account created & signed in!' : 'Signed in!');
+  };
+
+  const handleLogout = () => {
+    setStoredJwt(null);
+    setProfile((prev) => ({ ...prev, loggedIn: false }));
+    setCart([]);
+    setOrders([]);
+    setTokens([]);
+    setConfirmation(null);
+    notify('Logged out cleanly.');
   };
 
   const sendMessage = async (text: string) => {
@@ -644,6 +665,10 @@ export default function App() {
     );
   }
 
+  if (!profile.loggedIn) {
+    return <AuthGatePage onAuth={handleAuth} />;
+  }
+
   return (
     <div className="min-h-screen bg-[#0c0c0e] text-white flex flex-col">
       <Navbar
@@ -748,6 +773,7 @@ export default function App() {
             tokens={tokens}
             onSaveProfile={handleSaveProfile}
             onAuth={handleAuth}
+            onLogout={handleLogout}
             onCreateToken={createToken}
             onRevokeToken={revokeToken}
           />

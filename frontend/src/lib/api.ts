@@ -141,7 +141,18 @@ export async function apiSendGenieChat(params: {
   restaurants: Restaurant[];
   conversationId?: string | null;
   signal?: AbortSignal;
-}): Promise<ChatMessage & { conversationId?: string; conversationTitle?: string }> {
+}): Promise<
+  ChatMessage & {
+    conversationId?: string;
+    conversationTitle?: string;
+    pendingPreview?: {
+      confirmation_id: string;
+      expires_at: string;
+      total: number;
+      requires_extra_approval: boolean;
+    } | null;
+  }
+> {
   const jwt = await ensureBackendToken(params.profile);
   const res = await apiFetch<{
     reply: string;
@@ -152,6 +163,12 @@ export async function apiSendGenieChat(params: {
     steps: ToolTraceStep[];
     dishes: Array<Dish & { restaurant_name?: string }>;
     warning?: string | null;
+    pending_preview?: {
+      confirmation_id: string;
+      expires_at: string;
+      total: number;
+      requires_extra_approval: boolean;
+    } | null;
   }>(
     '/api/agent/chat',
     {
@@ -189,6 +206,7 @@ export async function apiSendGenieChat(params: {
     steps: res.steps,
     dishes: dishCards.length > 0 ? dishCards : undefined,
     warning: res.warning || undefined,
+    pendingPreview: res.pending_preview || null,
   };
 }
 

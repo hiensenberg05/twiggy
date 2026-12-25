@@ -122,6 +122,8 @@ export default function App() {
   const [tokens, setTokens] = useState<McpToken[]>(() => readStorage('twiggy_tokens', []));
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const activeConversationIdRef = useRef<string | null>(null);
+  activeConversationIdRef.current = activeConversationId;
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MSG]);
   const [isThinking, setIsThinking] = useState(false);
@@ -474,7 +476,8 @@ export default function App() {
           ]);
         }
       } else if (ev.type === 'agent') {
-        if (ev.conversation_id && ev.conversation_id !== activeConversationId) {
+        if (ev.conversation_id && ev.conversation_id !== activeConversationIdRef.current) {
+          activeConversationIdRef.current = String(ev.conversation_id);
           setActiveConversationId(String(ev.conversation_id));
         }
         const restMap = new Map(restaurants.map((r) => [r.id, r]));
@@ -505,7 +508,17 @@ export default function App() {
           },
         ]);
         setIsThinking(false);
-        void syncCartFromBackend();
+        void syncCartFromBackend().then(() => {
+          if (ev.pending_preview?.confirmation_id) {
+            setConfirmation({
+              confirmationId: ev.pending_preview.confirmation_id,
+              expiresAt: new Date(ev.pending_preview.expires_at).getTime(),
+              total: ev.pending_preview.total,
+              requiresExtraApproval: Boolean(ev.pending_preview.requires_extra_approval),
+              extraApproved: false,
+            });
+          }
+        });
         void syncOrdersFromBackend();
         void syncConversationsFromBackend();
       } else if (ev.type === 'tts') {
@@ -847,6 +860,7 @@ export default function App() {
               type: 'audio',
               audio_base64: b64,
               mime_type: (blob.type || 'audio/webm').split(';')[0].trim(),
+              conversation_id: activeConversationIdRef.current || undefined,
               history: messagesRef.current
                 .slice(-8)
                 .map((m) => ({ role: m.role, content: m.content })),
@@ -976,6 +990,15 @@ export default function App() {
         : reply;
       setMessages((prev) => [...prev, enriched]);
       await syncCartFromBackend();
+      if (reply.pendingPreview?.confirmation_id) {
+        setConfirmation({
+          confirmationId: reply.pendingPreview.confirmation_id,
+          expiresAt: new Date(reply.pendingPreview.expires_at).getTime(),
+          total: reply.pendingPreview.total,
+          requiresExtraApproval: Boolean(reply.pendingPreview.requires_extra_approval),
+          extraApproved: false,
+        });
+      }
       await syncOrdersFromBackend();
       void syncConversationsFromBackend();
       if (voiceReplyEnabled) {
@@ -1054,6 +1077,7 @@ export default function App() {
             type: 'audio',
             audio_base64: b64,
             mime_type: blob.type || 'audio/webm',
+            conversation_id: activeConversationIdRef.current || undefined,
             history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
             voice_reply: voiceReplyEnabled,
           });

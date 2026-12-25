@@ -100,13 +100,6 @@ const STARTER_CARDS = [
   },
 ];
 
-const SUGGESTION_CHIPS = [
-  'Order something spicy under ₹300',
-  'Bhai 300 ke andar teekha veg mangwa de, bina peanut',
-  'Show Jain-friendly options',
-  'I want prawn curry',
-];
-
 export const ChatPage: React.FC<ChatPageProps> = ({
   profile,
   messages,
@@ -161,9 +154,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   };
 
   return (
-    <div className="h-[calc(100vh-4rem)] flex overflow-hidden bg-[#09090c]">
+    <div className="h-[calc(100vh-4rem)] flex overflow-hidden bg-[#050507]">
       {/* Left Sidebar */}
-      <aside className="hidden lg:flex w-64 shrink-0 flex-col justify-between border-r border-[#1c1c23] bg-[#0e0e12] p-4 overflow-hidden">
+      <aside className="hidden lg:flex w-64 shrink-0 flex-col justify-between border-r border-[#181822] bg-[#0a0a0f] p-4 overflow-hidden">
         <div className="space-y-4 flex flex-col min-h-0 flex-1">
           <button
             onClick={onNewConversation}
@@ -278,9 +271,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
       </aside>
 
       {/* Center Chat Area */}
-      <main className="flex-1 flex flex-col min-w-0 bg-[#09090c]">
+      <main className="flex-1 flex flex-col min-w-0 bg-[#050507]">
         {/* Top bar */}
-        <div className="flex items-center justify-between px-5 sm:px-8 py-3.5 border-b border-[#1c1c23] bg-[#0c0c10]">
+        <div className="flex items-center justify-between px-5 sm:px-8 py-3.5 border-b border-[#181822] bg-[#09090d]">
           <div>
             <h1 className="font-display text-base sm:text-lg font-bold text-white">
               Your personal food companion.
@@ -378,14 +371,14 @@ export const ChatPage: React.FC<ChatPageProps> = ({
           </div>
         </div>
 
-        {/* Messages */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-6">
-          <div className="max-w-4xl mx-auto space-y-6">
+        {/* Messages (Full Desktop Width) */}
+        <div className="flex-1 overflow-y-auto px-5 sm:px-8 lg:px-10 py-6">
+          <div className="w-full space-y-5">
             {messages.map((msg) => {
               if (msg.role === 'user') {
                 return (
                   <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-xl px-4 py-2.5 rounded-2xl rounded-br-sm bg-[#f0264c] text-sm font-medium text-white shadow-lg shadow-[#f0264c]/20">
+                    <div className="max-w-2xl px-4 py-2.5 rounded-2xl rounded-br-sm bg-gradient-to-br from-[#f0264c] to-[#b8163a] border border-rose-400/25 text-sm font-medium text-white shadow-lg shadow-[#f0264c]/25">
                       {msg.content}
                     </div>
                   </div>
@@ -466,9 +459,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                     </span>
 
                     <div className="flex-1 space-y-3 min-w-0">
-                      <div className="rounded-2xl rounded-tl-sm bg-[#121217] border border-[#252530] overflow-hidden shadow-lg">
-                        <div className="flex items-center justify-between px-4 py-2 bg-[#16161d] border-b border-[#22222c]">
-                          <span className="text-[10px] uppercase tracking-wider font-bold text-zinc-400">
+                      <div className="rounded-2xl rounded-tl-sm bg-[#0c0c12] border border-[#222230] border-l-2 border-l-[#f0264c]/70 overflow-hidden shadow-xl">
+                        <div className="flex items-center justify-between px-4 py-2 bg-[#111119] border-b border-[#1c1c28]">
+                          <span className="text-[10px] uppercase tracking-wider font-bold text-rose-300">
                             Genie AI
                           </span>
                           <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400">
@@ -476,11 +469,11 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                             Guardrails Active
                           </span>
                         </div>
-                        <div className="px-4 py-3.5">
+                        <div className="px-4 py-3.5 text-zinc-100">
                           <RichText content={msg.content} />
                         </div>
                         {(msg.traceId || msg.latency || onPlayTts) && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 border-t border-[#1e1e28] bg-[#0f0f14]">
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 border-t border-[#181823] bg-[#08080c]">
                             <div className="flex items-center gap-2 text-[10px] text-zinc-500 font-mono">
                               {msg.latency?.sttMs !== undefined && (
                                 <span>STT {msg.latency.sttMs}ms</span>
@@ -745,70 +738,55 @@ export const ChatPage: React.FC<ChatPageProps> = ({
           </div>
         </div>
 
-        {/* Bottom Input */}
-        <div className="border-t border-[#1c1c23] p-4 sm:px-8 bg-[#0c0c10]">
-          <div className="max-w-4xl mx-auto space-y-3">
-            <div className="flex flex-wrap gap-2">
-              {SUGGESTION_CHIPS.map((chip) => (
-                <button
-                  key={chip}
-                  disabled={isThinking}
-                  onClick={() => onSendMessage(chip)}
-                  className="px-3 py-1.5 rounded-full bg-[#15151b] hover:bg-[#1f1f28] border border-[#262632] disabled:opacity-40 text-[11px] font-medium text-zinc-300 transition-colors"
-                >
-                  {chip}
-                </button>
-              ))}
-            </div>
-
-            <form
-              onSubmit={handleSubmit}
-              className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#14141a] border border-[#282834] focus-within:border-[#f0264c]/60 transition-colors shadow-inner"
+        {/* Bottom Input (Full Desktop Width, no suggestion chips) */}
+        <div className="border-t border-[#181822] px-5 sm:px-8 lg:px-10 py-3.5 bg-[#08080c]">
+          <form
+            onSubmit={handleSubmit}
+            className="w-full flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-[#0e0e15] border border-[#262636] focus-within:border-[#f0264c]/70 focus-within:shadow-lg focus-within:shadow-[#f0264c]/10 transition-all"
+          >
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              disabled={isThinking}
+              placeholder="Ask Genie what you'd like to eat..."
+              className="flex-1 bg-transparent text-sm text-white placeholder-zinc-500 outline-none disabled:opacity-50"
+            />
+            <button
+              type="button"
+              onClick={onToggleRecording}
+              title={isRecording ? 'Stop recording & transcribe' : 'Speak in English, Hindi or Hinglish (Sarvam STT)'}
+              className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                isRecording
+                  ? 'bg-rose-600 text-white animate-pulse'
+                  : 'bg-[#1a1a24] hover:bg-[#262636] text-zinc-300'
+              }`}
             >
-              <input
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                disabled={isThinking}
-                placeholder="Ask Genie what you'd like to eat..."
-                className="flex-1 bg-transparent text-sm text-white placeholder-zinc-500 outline-none disabled:opacity-50"
-              />
+              {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+            {isThinking && onStopAll ? (
               <button
                 type="button"
-                onClick={onToggleRecording}
-                title={isRecording ? 'Stop recording & transcribe' : 'Speak in English, Hindi or Hinglish (Sarvam STT)'}
-                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                  isRecording
-                    ? 'bg-rose-600 text-white animate-pulse'
-                    : 'bg-[#1f1f28] hover:bg-[#2a2a36] text-zinc-300'
-                }`}
+                onClick={onStopAll}
+                title="Stop agent execution"
+                className="w-9 h-9 rounded-full bg-rose-600 hover:bg-rose-500 flex items-center justify-center text-white shrink-0 transition-colors"
               >
-                {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                <Square className="w-3.5 h-3.5 fill-white" />
               </button>
-              {isThinking && onStopAll ? (
-                <button
-                  type="button"
-                  onClick={onStopAll}
-                  title="Stop agent execution"
-                  className="w-9 h-9 rounded-full bg-rose-600 hover:bg-rose-500 flex items-center justify-center text-white shrink-0 transition-colors"
-                >
-                  <Square className="w-3.5 h-3.5 fill-white" />
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  disabled={isThinking || !input.trim()}
-                  className="w-9 h-9 rounded-full bg-[#f0264c] hover:bg-[#d91d41] disabled:opacity-40 flex items-center justify-center text-white shrink-0 transition-colors"
-                >
-                  <ArrowUp className="w-4 h-4" />
-                </button>
-              )}
-            </form>
-          </div>
+            ) : (
+              <button
+                type="submit"
+                disabled={isThinking || !input.trim()}
+                className="w-9 h-9 rounded-full bg-gradient-to-br from-[#f0264c] to-[#be1840] hover:brightness-110 disabled:opacity-40 flex items-center justify-center text-white shrink-0 transition-all"
+              >
+                <ArrowUp className="w-4 h-4" />
+              </button>
+            )}
+          </form>
         </div>
       </main>
 
       {/* Right Live Cart Panel */}
-      <aside className="hidden xl:flex w-80 shrink-0 flex-col justify-between border-l border-[#1c1c23] bg-[#0e0e12] p-5">
+      <aside className="hidden xl:flex w-80 shrink-0 flex-col justify-between border-l border-[#181822] bg-[#0a0a0f] p-5">
         <div className="space-y-4 overflow-y-auto">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-base font-bold text-white">Your Cart</h2>

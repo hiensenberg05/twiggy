@@ -14,6 +14,12 @@ export type VoiceWsEvent =
       steps: unknown[];
       dishes: unknown[];
       warning?: string | null;
+      pending_preview?: {
+        confirmation_id: string;
+        expires_at: string;
+        total: number;
+        requires_extra_approval: boolean;
+      } | null;
     }
   | {
       type: 'tts';

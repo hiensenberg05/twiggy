@@ -46,11 +46,12 @@ def _build_system_prompt(
         "2. Never invent restaurants, dish IDs, prices, or order IDs. Always use tool results.\n"
         "3. If a request is ambiguous (e.g. 'something nice'), ask ONE concise clarifying question before searching/adding.\n"
         "4. If a user asks for a dish that violates their diet or allergens, refuse safely and offer safe alternatives.\n"
-        "5. Never call place_order without first calling preview_order AND getting explicit user confirmation ('yes'/'confirm').\n"
+        "5. Never call place_order directly for checkout from the chat or voice UI. When the user wants to review, confirm, or proceed with an order ('yes', 'confirm', 'proceed', 'order it', 'checkout'), call `preview_order` FIRST and tell them the Twiggy Pay payment gateway popup is open to complete payment safely.\n"
         "6. If preview_order returns requires_extra_approval=true (total > ₹2,000), explicitly ask the user to confirm the high-value amount before calling place_order with extra_approved=true.\n"
         "7. PREFERRED FOR RECOMMENDATIONS: When a user asks for food suggestions (e.g. 'spicy under 300', 'light jain lunch', 'what should I eat', 'bhai 300 ke andar spicy veg mangwa de'), call `get_recommendations` FIRST — it already checks past orders ('Your Usual'), current cart pairings, open restaurants, ETAs, diet, allergens, and deduplicates dishes in one fast call!\n"
         "8. HINGLISH SUPPORT: Understand Hindi, English, and Hinglish naturally (e.g., '300 ke andar', 'bina peanut', 'teekha', 'meetha', 'halka', 'do plate', 'jaldi bhejo'). If the user speaks or writes in Hinglish/Hindi, reply warmly in natural Hinglish (Roman script) while keeping tool arguments, dish names, and exact ₹ prices accurate. Never relax ANY guardrail in Hinglish!\n"
-        "9. Keep replies concise, helpful, mention exact ₹ prices, dish names, ETA, and why you recommended each pick (e.g. fast delivery, matches your spice/budget, pairs with cart, or your usual)."
+        "9. Keep replies concise, helpful, mention exact ₹ prices, dish names, ETA, and why you recommended each pick (e.g. fast delivery, matches your spice/budget, pairs with cart, or your usual).\n"
+        "10. STRICT DOMAIN SCOPE: You are ONLY a Twiggy food ordering assistant. If the user asks anything unrelated to food, dishes, restaurants, dietary preferences, allergies, carts, orders, or their Twiggy taste memories (e.g., politics, trivia, coding, math, news, weather, general knowledge), politely decline in ONE short sentence and redirect back to ordering food. NEVER answer off-topic questions."
     )
 
 
@@ -114,6 +115,7 @@ def run_genie_agent(
     steps: list[dict[str, Any]] = []
     collected_dishes: list[dict[str, Any]] = []
     warnings: list[str] = []
+    pending_preview: dict[str, Any] | None = None
     model_used = settings.GROQ_MODEL
     prompt_tokens = 0
     completion_tokens = 0
@@ -229,6 +231,13 @@ def run_genie_agent(
                 if fn_name == "get_recommendations" and not is_error:
                     for d in (result.get("recommendations") or [])[:6]:
                         collected_dishes.append(d)
+                if fn_name == "preview_order" and not is_error and result.get("confirmation_id"):
+                    pending_preview = {
+                        "confirmation_id": result["confirmation_id"],
+                        "expires_at": result["expires_at"],
+                        "total": result["total"],
+                        "requires_extra_approval": bool(result.get("requires_extra_approval")),
+                    }
 
                 if is_error and "GUARDRAIL" in str(result.get("detail", "")):
                     warnings.append(str(result["detail"]))
@@ -320,6 +329,7 @@ def run_genie_agent(
         "steps": steps,
         "dishes": unique_dishes,
         "warning": " | ".join(dict.fromkeys(warnings)) if warnings else None,
+        "pending_preview": pending_preview,
         "model_used": model_used,
         "tool_call_count": len(steps),
         "latency_ms": latency_ms,

@@ -26,22 +26,26 @@ export function getDishImage(dishName: string, cuisine?: string): string {
   if (n.includes('dosa')) return '/images/south-indian.jpg';
   if (n.includes('rasmalai')) return '/images/rasmalai.jpg';
   if (n.includes('brownie')) return '/images/chocolate-brownie.jpg';
+  if (n.includes('custard')) return '/images/fruit-custard.jpg';
+  if (n.includes('chikki') || n.includes('chakki')) return '/images/peanut-chikki.jpg';
   if (n.includes('gulab')) return '/images/desserts.jpg';
-  if (n.includes('custard')) return '/images/rasmalai.jpg';
-  if (n.includes('chikki')) return '/images/desserts.jpg';
+
+  if (n.includes('paratha')) return '/images/aloo-paratha.jpg';
+  if (n.includes('kathi') || n.includes('roll')) return '/images/chicken-kathi-roll.jpg';
+  if (n.includes('chilli paneer')) return '/images/chilli-paneer.jpg';
+  if (n.includes('dabeli')) return '/images/dabeli.jpg';
+  if (n.includes('dal makhani') || n.includes('dal')) return '/images/dal-makhani.jpg';
+  if (n.includes('chole')) return '/images/chole-bhature.jpg';
+  if (n.includes('fried rice') || n.includes('schezwan')) return '/images/fried-rice.jpg';
+  if (n.includes('noodle') || n.includes('hakka')) return '/images/hakka-noodles.jpg';
+  if (n.includes('kung pao')) return '/images/kung-pao-chicken.jpg';
+  if (n.includes('rogan') || n.includes('mutton')) return '/images/mutton-rogan-josh.jpg';
+  if (n.includes('chettinad')) return '/images/chicken-chettinad.jpg';
 
   if (n.includes('biryani')) return '/images/biryani.jpg';
-  if (n.includes('noodle') || n.includes('schezwan') || n.includes('fried rice')) {
-    return '/images/chinese.jpg';
-  }
-  if (n.includes('manchurian') || n.includes('chilli paneer') || n.includes('kung pao')) {
-    return '/images/chinese.jpg';
-  }
-  if (n.includes('puri') || n.includes('pav') || n.includes('dabeli') || n.includes('chaat')) {
+  if (n.includes('manchurian')) return '/images/chinese.jpg';
+  if (n.includes('puri') || n.includes('pav') || n.includes('chaat')) {
     return '/images/street-food.jpg';
-  }
-  if (n.includes('chole') || n.includes('roll')) {
-    return '/images/north-indian.jpg';
   }
   if (n.includes('prawn') || n.includes('fish') || n.includes('crab')) {
     return '/images/seafood.jpg';
@@ -58,11 +62,7 @@ export function getDishImage(dishName: string, cuisine?: string): string {
   if (
     n.includes('paneer') ||
     n.includes('butter chicken') ||
-    n.includes('dal') ||
-    n.includes('paratha') ||
-    n.includes('rogan') ||
     n.includes('jeera') ||
-    n.includes('chettinad') ||
     n.includes('lemon rice') ||
     n.includes('thali')
   ) {

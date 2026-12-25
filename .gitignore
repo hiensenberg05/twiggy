@@ -11,6 +11,7 @@ venv/
 .pytest_cache/
 *.egg-info/
 .cognee_data/
+/images/
 
 # Node / Frontend
 node_modules/

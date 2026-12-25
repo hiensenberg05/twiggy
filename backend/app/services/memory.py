@@ -378,6 +378,135 @@ def extract_preference_candidates(db: Session, user_message: str) -> list[dict[s
     return results
 
 
+# Soft cues that bypass regex but warrant a cheap background openai/gpt-oss-20b extraction
+_LLM_FALLBACK_CUE_RE = re.compile(
+    r"\b("
+    r"acidity|heartburn|bloated|indigestion|stomach|upset|nausea|allergic|reaction|"
+    r"headache|sick|ill|unwell|digest|heavy|greasy|stale|cold|undercooked|overcooked|"
+    r"burnt|raw|soggy|dry|rubbery|salty|bland|sour|bitter|favorite|favourite|craving|"
+    r"hooked|obsessed|comfort\s+food|last\s+time|never\s+again|didn'?t\s+sit|"
+    r"pet|kharab|bimar|thanda|jala|kaccha|zyada\s+namak|mood"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def extract_preference_candidates_with_llm(db: Session, user_message: str) -> list[dict[str, Any]]:
+    """Cheap background Groq openai/gpt-oss-20b fallback for nuanced episodic feedback.
+
+    Only invoked when regex heuristic returns [] AND message contains a soft feedback cue.
+    """
+    if not settings.COGNEE_LLM_EXTRACT_FALLBACK or not settings.GROQ_API_KEY:
+        return []
+    text = (user_message or "").strip()
+    if len(text) < 12 or TRANSACTIONAL_SKIP_PATTERNS.match(text):
+        return []
+    if not _LLM_FALLBACK_CUE_RE.search(text):
+        return []
+
+    try:
+        import json as _json
+        from groq import Groq
+
+        client = Groq(api_key=settings.GROQ_API_KEY, timeout=10.0, max_retries=0)
+        prompt = (
+            "Extract reusable food preferences or negative episodic feedback from this message.\n"
+            "Return ONLY a JSON object: {\"items\": [{\"memory_type\": \"episodic|semantic|conversational\", "
+            "\"scope\": \"dish|restaurant|cuisine|attribute\", \"polarity\": \"like|dislike\", "
+            "\"dish_name\": str|null, \"restaurant_name\": str|null, \"cuisine\": str|null, "
+            "\"attribute\": str|null, \"reason\": str}]}.\n"
+            "If nothing reusable is present, return {\"items\": []}.\n"
+            f"Message: {text[:300]}"
+        )
+        resp = client.chat.completions.create(
+            model=settings.GROQ_FALLBACK_MODEL or "openai/gpt-oss-20b",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.0,
+            max_tokens=450,
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        m = re.search(r"\{.*\}", raw, re.DOTALL)
+        if not m:
+            return []
+        parsed = _json.loads(m.group(0))
+        out: list[dict[str, Any]] = []
+        for item in (parsed.get("items") or [])[:3]:
+            pol = "dislike" if str(item.get("polarity")).lower() == "dislike" else "like"
+            scope = str(item.get("scope") or "attribute").lower()
+            if scope not in ("dish", "restaurant", "cuisine", "attribute"):
+                scope = "attribute"
+            mtype = str(item.get("memory_type") or "episodic").lower()
+            if mtype not in ("semantic", "episodic", "conversational"):
+                mtype = "episodic"
+            rest_name = item.get("restaurant_name")
+            rest_id = None
+            if rest_name:
+                row = (
+                    db.query(Restaurant.id, Restaurant.name)
+                    .filter(Restaurant.name.ilike(f"%{str(rest_name).strip()}%"))
+                    .first()
+                )
+                if row:
+                    rest_id, rest_name = row[0], row[1]
+            out.append(
+                {
+                    "text": text[:300],
+                    "memory_type": mtype,
+                    "scope": scope,
+                    "polarity": pol,
+                    "source": "inferred",
+                    "confidence": 0.78,
+                    "dish_name": (str(item["dish_name"]).lower() if item.get("dish_name") else None),
+                    "restaurant_id": rest_id,
+                    "restaurant_name": str(rest_name) if rest_name else None,
+                    "cuisine": (str(item["cuisine"]).title() if item.get("cuisine") else None),
+                    "attribute": (str(item["attribute"]).lower() if item.get("attribute") else None),
+                    "reason": str(item.get("reason") or text[:120])[:220],
+                }
+            )
+        return out
+    except Exception as exc:
+        logger.warning("LLM memory extraction fallback skipped: %s", exc)
+        return []
+
+
+def _query_relevance_boost(record: UserMemoryRecord, query: str) -> float:
+    """Zero-LLM query-aware boost so breakfast memories don't crowd out dinner queries."""
+    q_low = (query or "").strip().lower()
+    if not q_low:
+        return 0.0
+    stop = {
+        "the", "and", "for", "with", "under", "below", "want", "show", "give", "order",
+        "something", "what", "should", "eat", "food", "meal", "me", "my", "please", "can",
+    }
+    q_tokens = {w for w in re.split(r"[^a-z0-9]+", q_low) if len(w) >= 3 and w not in stop}
+    if not q_tokens:
+        return 0.0
+    hay = " ".join(
+        filter(
+            None,
+            [
+                record.dish_name,
+                record.restaurant_name,
+                record.cuisine,
+                record.attribute,
+                record.reason,
+                record.text,
+            ],
+        )
+    ).lower()
+    hits = sum(1 for tok in q_tokens if tok in hay)
+    boost = min(1.5, hits * 0.6)
+    # Meal-period alignment (breakfast / lunch / evening / dinner)
+    for mp in ("breakfast", "lunch", "evening", "dinner"):
+        if mp in q_low:
+            if mp in hay:
+                boost += 1.0
+            elif any(other in hay for other in ("breakfast", "lunch", "evening", "dinner") if other != mp):
+                boost -= 0.4
+    return boost
+
+
 def _cognee_remember_sync(user_id: str, text: str) -> str | None:
     if not _configure_cognee():
         return None
@@ -563,10 +692,12 @@ def save_memory_record(
 
 
 def remember_from_message_background(user_id: str, user_message: str) -> None:
-    """Post-response background helper: runs heuristic gate, skips non-preference turns."""
+    """Post-response background helper: runs heuristic gate first, then optional LLM fallback."""
     db = SessionLocal()
     try:
         candidates = extract_preference_candidates(db, user_message)
+        if not candidates:
+            candidates = extract_preference_candidates_with_llm(db, user_message)
         for cand in candidates:
             save_memory_record(db, user_id, cand, sync_to_cognee=True)
     except Exception as exc:
@@ -591,8 +722,9 @@ def recall_user_memories(
     db: Session,
     user_id: str,
     query: str,
+    reserve_cognee_slot: bool | None = None,
 ) -> dict[str, Any]:
-    """Retrieve compact, token-capped soft memories (PostgreSQL index + optional Cognee recall).
+    """Retrieve compact, token-capped soft memories (query-aware PostgreSQL + optional Cognee slot).
 
     Returns:
       {
@@ -608,26 +740,31 @@ def recall_user_memories(
     started = time.perf_counter()
     max_items = max(1, int(settings.COGNEE_MAX_RECALL_ITEMS))
     max_tokens = max(20, int(settings.COGNEE_MAX_RECALL_TOKENS))
+    use_reserved_slot = (
+        settings.COGNEE_RESERVE_SLOT if reserve_cognee_slot is None else reserve_cognee_slot
+    )
 
     with start_observation(
         name="cognee_recall",
         as_type="span",
-        input={"user_id": user_id, "query": (query or "")[:120], "cognee_enabled": settings.COGNEE_ENABLED},
+        input={"user_id": user_id, "query": (query or "")[:120], "cognee_enabled": settings.COGNEE_ENABLED, "reserve_slot": use_reserved_slot},
     ) as sp:
         rows = (
             db.query(UserMemoryRecord)
             .filter(UserMemoryRecord.user_id == user_id)
             .order_by(UserMemoryRecord.last_confirmed_at.desc())
-            .limit(max_items * 2)
+            .limit(max_items * 4)
             .all()
         )
+        has_cognee_data = any(bool(r.cognee_data_id) for r in rows)
+        db_cap = max(1, max_items - 1) if (settings.COGNEE_ENABLED and has_cognee_data and use_reserved_slot and max_items > 1) else max_items
 
-        # Rank structured records by confidence * recency decay
+        # Query-aware ranking: confidence * recency_decay * (1.0 + query_relevance_boost)
         ranked = sorted(
             rows,
-            key=lambda r: float(r.confidence) * _recency_decay(r.last_confirmed_at),
+            key=lambda r: float(r.confidence) * _recency_decay(r.last_confirmed_at) * max(0.25, 1.0 + _query_relevance_boost(r, query)),
             reverse=True,
-        )[:max_items]
+        )[:db_cap]
 
         bullets: list[str] = []
         seen: set[str] = set()
@@ -648,7 +785,6 @@ def recall_user_memories(
 
         cognee_used = False
         fallback = False
-        has_cognee_data = any(bool(r.cognee_data_id) for r in rows)
         if settings.COGNEE_ENABLED and has_cognee_data and len(bullets) < max_items:
             snippets, fallback = _cognee_recall_sync(user_id, query or "food preferences", max_items - len(bullets))
             cognee_used = bool(snippets)
@@ -816,3 +952,25 @@ def improve_user_memories(user_id: str) -> dict[str, Any]:
             except Exception:
                 pass
         return res
+
+
+def generate_user_graph_html(user_id: str) -> str:
+    """Export Cognee's interactive D3 knowledge-graph HTML for the authenticated user."""
+    if not _configure_cognee():
+        raise RuntimeError("Cognee is disabled or unavailable (set COGNEE_ENABLED=true).")
+    import cognee
+
+    storage = (
+        Path(settings.COGNEE_STORAGE_DIR)
+        if settings.COGNEE_STORAGE_DIR
+        else Path(__file__).resolve().parents[2] / ".cognee_data"
+    )
+    storage.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^a-zA-Z0-9_]", "_", user_id)
+    out_path = storage / f"graph_{safe}.html"
+    res = _run_async(cognee.visualize_graph(str(out_path)), timeout_s=30.0)
+    if out_path.exists():
+        return out_path.read_text(encoding="utf-8")
+    if isinstance(res, str) and "<html" in res.lower():
+        return res
+    raise RuntimeError("Could not generate knowledge graph HTML.")

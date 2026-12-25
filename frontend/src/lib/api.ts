@@ -38,6 +38,9 @@ async function apiFetch<T>(
   }
   const resp = await fetch(path, { ...options, headers });
   if (!resp.ok) {
+    if (resp.status === 401 && path !== '/api/auth/login') {
+      setStoredJwt(null);
+    }
     let detail = `HTTP ${resp.status}`;
     try {
       const err = await resp.json();
@@ -50,33 +53,13 @@ async function apiFetch<T>(
   return resp.json() as Promise<T>;
 }
 
-/** Ensure we have a live backend session token for Genie Chat / MCP Token generation. */
-export async function ensureBackendToken(profile: UserProfile): Promise<string> {
+/** Ensure we have a live backend session JWT (never silently switch to an anonymous eval user). */
+export async function ensureBackendToken(_profile: UserProfile): Promise<string> {
   const existing = getStoredJwt();
-  if (existing) {
-    try {
-      await apiFetch('/api/profile', {}, existing);
-      return existing;
-    } catch {
-      setStoredJwt(null);
-    }
+  if (!existing) {
+    throw new Error('SESSION_EXPIRED: Please log in again.');
   }
-  const res = await apiFetch<{ token: string }>(
-    '/api/eval/token',
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        diet: profile.diet,
-        allergens: profile.allergens,
-        city: profile.city,
-        budget: profile.budget,
-        address: profile.address,
-      }),
-    },
-    null,
-  );
-  setStoredJwt(res.token);
-  return res.token;
+  return existing;
 }
 
 export async function apiSyncProfile(profile: UserProfile): Promise<void> {
@@ -305,6 +288,27 @@ export async function apiImproveMemories(
 ): Promise<{ ok: boolean; reason?: string }> {
   const jwt = await ensureBackendToken(profile);
   return apiFetch('/api/profile/memories/improve', { method: 'POST' }, jwt);
+}
+
+export async function apiFetchMemoryGraphHtml(profile: UserProfile): Promise<string> {
+  const jwt = await ensureBackendToken(profile);
+  const resp = await fetch('/api/profile/memories/graph', {
+    headers: { Authorization: `Bearer ${jwt}` },
+  });
+  if (!resp.ok) {
+    if (resp.status === 401) {
+      setStoredJwt(null);
+    }
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const e = await resp.json();
+      detail = e.detail || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return resp.text();
 }
 
 export interface BackendCartItem {

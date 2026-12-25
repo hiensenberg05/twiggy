@@ -4,13 +4,16 @@ import {
   Check,
   Copy,
   KeyRound,
+  Network,
   Plus,
   RefreshCw,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { Allergen, DietType, McpToken, MemoryItem, UserProfile } from '../types';
 import { ALL_ALLERGENS, ALL_DIETS, CITIES } from '../lib/data';
+import { apiFetchMemoryGraphHtml } from '../lib/api';
 
 interface ProfilePageProps {
   profile: UserProfile;
@@ -41,6 +44,22 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 }) => {
   const [tab, setTab] = useState<'preferences' | 'memories' | 'signup' | 'login' | 'mcp'>('preferences');
   const [improvingMem, setImprovingMem] = useState(false);
+  const [graphHtml, setGraphHtml] = useState<string | null>(null);
+  const [loadingGraph, setLoadingGraph] = useState(false);
+  const [graphError, setGraphError] = useState<string | null>(null);
+
+  const openKnowledgeGraph = async () => {
+    setGraphError(null);
+    setLoadingGraph(true);
+    try {
+      const html = await apiFetchMemoryGraphHtml(profile);
+      setGraphHtml(html);
+    } catch (err) {
+      setGraphError(err instanceof Error ? err.message : 'Could not load Cognee graph.');
+    } finally {
+      setLoadingGraph(false);
+    }
+  };
   const [draft, setDraft] = useState<UserProfile>(profile);
   const [savedToast, setSavedToast] = useState(false);
 
@@ -371,7 +390,16 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={loadingGraph}
+                onClick={() => void openKnowledgeGraph()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-400/40 text-xs font-semibold text-indigo-200 disabled:opacity-50"
+              >
+                <Network className="w-3.5 h-3.5" />
+                {loadingGraph ? 'Loading Graph...' : 'View Knowledge Graph'}
+              </button>
               {onImproveMemories && (
                 <button
                   type="button"
@@ -402,6 +430,12 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               )}
             </div>
           </div>
+
+          {graphError && (
+            <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-3.5 py-2 text-xs text-rose-300">
+              {graphError}
+            </div>
+          )}
 
           {memories.length === 0 ? (
             <div className="rounded-2xl bg-[#0f0f13] border border-[#23232c] p-6 text-center space-y-1">
@@ -461,6 +495,66 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Embedded Live Cognee Knowledge Graph Modal */}
+      {graphHtml && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
+          <div className="w-full max-w-6xl h-[86vh] rounded-3xl bg-[#0e0e13] border border-[#2a2a38] shadow-2xl flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#22222e] bg-[#121218]">
+              <div className="flex items-center gap-2.5">
+                <Network className="w-4 h-4 text-indigo-400" />
+                <h3 className="font-display text-sm font-bold text-white">
+                  Cognee Live Knowledge Graph
+                </h3>
+                <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/30 text-[10px] font-semibold text-indigo-300">
+                  Graph · Schema · Memory · Semantic
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <a
+                  href="https://www.cognee.ai/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#09090d] border border-purple-400/50 text-[10px] font-medium text-zinc-300 hover:border-purple-300 transition-colors"
+                >
+                  <span className="text-zinc-400">Powered by</span>
+                  <svg
+                    width="14"
+                    height="12"
+                    viewBox="0 0 28 24"
+                    fill="none"
+                    aria-hidden="true"
+                    className="text-white"
+                  >
+                    <path
+                      d="M2 12v-1a1.5 1.5 0 0 1 3 0v2a1.5 1.5 0 0 0 3 0V7a1.5 1.5 0 0 1 3 0v10a1.5 1.5 0 0 0 3 0V3.5a1.5 1.5 0 0 1 3 0v17a1.5 1.5 0 0 0 3 0V8.5a1.5 1.5 0 0 1 3 0v7a1.5 1.5 0 0 0 3 0V12"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  <span className="font-semibold tracking-tight text-white">cognee</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setGraphHtml(null)}
+                  className="w-8 h-8 rounded-full bg-[#1f1f2a] hover:bg-[#2c2c3a] flex items-center justify-center text-zinc-300"
+                  title="Close graph"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <iframe
+              title="Cognee Knowledge Graph"
+              srcDoc={graphHtml}
+              className="flex-1 w-full bg-[#0a0a0f] border-0"
+              sandbox="allow-scripts allow-same-origin"
+            />
+          </div>
         </div>
       )}
 

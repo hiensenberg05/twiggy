@@ -2,7 +2,7 @@ import asyncio
 import json
 import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -58,6 +58,7 @@ from app.services.chat_history import (
 from app.services.memory import (
     forget_all_user_memories,
     forget_memory,
+    generate_user_graph_html,
     improve_user_memories,
     list_user_memories,
     save_memory_record,
@@ -568,6 +569,15 @@ def clear_all_memories(user: User = Depends(get_current_user), db: Session = Dep
 @router.post("/profile/memories/improve")
 async def trigger_memory_improve(user: User = Depends(get_current_user)):
     return await asyncio.to_thread(improve_user_memories, user.id)
+
+
+@router.get("/profile/memories/graph", response_class=HTMLResponse)
+async def get_memory_graph_html(user: User = Depends(get_current_user)):
+    try:
+        html = await asyncio.to_thread(generate_user_graph_html, user.id)
+        return HTMLResponse(content=html)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
 
 
 @router.post("/agent/feedback")

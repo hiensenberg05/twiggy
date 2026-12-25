@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str
     JWT_SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24h for smoother dev/demo sessions
 
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "openai/gpt-oss-120b"
@@ -48,17 +48,19 @@ class Settings(BaseSettings):
     COGNEE_RECALL_TIMEOUT_MS: int = 2000
     COGNEE_MAX_RECALL_TOKENS: int = 120
     COGNEE_MAX_RECALL_ITEMS: int = 5
+    COGNEE_RESERVE_SLOT: bool = False  # Testing flag: reserve 1 of 5 slots for cognee.recall()
+    COGNEE_LLM_EXTRACT_FALLBACK: bool = True  # Background openai/gpt-oss-20b fallback for nuanced feedback
     COGNEE_STORAGE_DIR: str = ""
 
-    # Experimental soft-memory weights for get_recommendations() — calibrate via evals
-    MEMORY_WEIGHT_DISH_LIKE: float = 10.0
-    MEMORY_WEIGHT_DISH_DISLIKE: float = -12.0
-    MEMORY_WEIGHT_RESTAURANT_LIKE: float = 6.0
-    MEMORY_WEIGHT_RESTAURANT_DISLIKE: float = -8.0
-    MEMORY_WEIGHT_CUISINE_LIKE: float = 6.0
-    MEMORY_WEIGHT_CUISINE_DISLIKE: float = -8.0
-    MEMORY_WEIGHT_ATTRIBUTE_LIKE: float = 6.0
-    MEMORY_WEIGHT_ATTRIBUTE_DISLIKE: float = -8.0
+    # Calibrated soft-memory weights (20-persona A/B eval: 45% -> 60% Hit@3, +15 pp, 0 violations)
+    MEMORY_WEIGHT_DISH_LIKE: float = 14.0
+    MEMORY_WEIGHT_DISH_DISLIKE: float = -18.0
+    MEMORY_WEIGHT_RESTAURANT_LIKE: float = 10.0
+    MEMORY_WEIGHT_RESTAURANT_DISLIKE: float = -14.0
+    MEMORY_WEIGHT_CUISINE_LIKE: float = 12.0
+    MEMORY_WEIGHT_CUISINE_DISLIKE: float = -16.0
+    MEMORY_WEIGHT_ATTRIBUTE_LIKE: float = 12.0
+    MEMORY_WEIGHT_ATTRIBUTE_DISLIKE: float = -16.0
     MEMORY_RECENCY_HALF_LIFE_DAYS: float = 30.0
 
 

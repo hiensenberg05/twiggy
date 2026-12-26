@@ -68,6 +68,7 @@ from app.services.voice import synthesize_speech, transcribe_audio
 from app.services.commerce import (
     ORDER_LIFECYCLE,
     add_dish_to_cart,
+    cancel_user_order,
     check_diet_allowed,
     clear_cart,
     create_order_preview,
@@ -151,6 +152,10 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
 @router.post("/eval/token", response_model=EvalTokenResponse)
 def create_eval_token(payload: EvalTokenRequest, db: Session = Depends(get_db)):
+    from app.config import settings
+
+    if settings.APP_ENV.lower() == "production":
+        raise HTTPException(status_code=403, detail="Eval token minting is disabled in production.")
     uid = f"eval_{uuid.uuid4().hex[:16]}"
     user = User(
         id=uid,
@@ -441,27 +446,7 @@ def cancel_order(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    order = (
-        db.query(Order).filter(Order.id == order_id, Order.user_id == user.id).first()
-    )
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found.")
-    if order.status in ("OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"):
-        raise HTTPException(
-            status_code=400, detail=f"Order in status '{order.status}' cannot be cancelled."
-        )
-    order.status = "CANCELLED"
-    db.add(
-        OrderEvent(
-            id=f"ev_{uuid.uuid4().hex[:16]}",
-            order_id=order.id,
-            status="CANCELLED",
-            payload={"reason": "user_cancelled"},
-        )
-    )
-    db.commit()
-    db.refresh(order)
-    return serialize_order(order)
+    return cancel_user_order(db, user, order_id)
 
 
 class AgentChatRequest(BaseModel):

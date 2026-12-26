@@ -466,6 +466,29 @@ def place_confirmed_order(
     return serialize_order(order)
 
 
+def cancel_user_order(db: Session, user: User, order_id: str) -> dict:
+    """Shared deterministic order cancellation used by both REST routes and MCP tools."""
+    order = db.query(Order).filter(Order.id == order_id, Order.user_id == user.id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail=f"Order '{order_id}' not found.")
+    if order.status in ("OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"):
+        raise HTTPException(
+            status_code=400, detail=f"Order in status '{order.status}' cannot be cancelled."
+        )
+    order.status = "CANCELLED"
+    db.add(
+        OrderEvent(
+            id=f"ev_{uuid.uuid4().hex[:16]}",
+            order_id=order.id,
+            status="CANCELLED",
+            payload={"reason": "user_cancelled"},
+        )
+    )
+    db.commit()
+    db.refresh(order)
+    return serialize_order(order)
+
+
 def serialize_order(order: Order) -> dict:
     return {
         "order_id": order.id,

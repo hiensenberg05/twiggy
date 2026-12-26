@@ -91,7 +91,7 @@ def resolve_user_from_token(db: Session, raw_token: str) -> User:
     except jwt.PyJWTError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid or expired token: {exc}",
+            detail="Invalid or expired token.",
         ) from exc
 
     user_id = payload.get("sub")

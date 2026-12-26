@@ -6,18 +6,17 @@ never from a tool argument.
 """
 
 from contextvars import ContextVar
-import uuid
 from typing import Any
 from fastapi import HTTPException
 from fastmcp import FastMCP
 from sqlalchemy.orm import Session
 
 from app.database.session import SessionLocal
-from app.models.entities import Dish, Order, OrderEvent, Restaurant, User
+from app.models.entities import Dish, Order, Restaurant, User
 from app.services.recommendations import get_personalized_recommendations
 from app.services.commerce import (
-    ORDER_LIFECYCLE,
     add_dish_to_cart,
+    cancel_user_order,
     check_diet_allowed,
     clear_cart,
     create_order_preview,
@@ -239,25 +238,7 @@ def tool_list_recent_orders(db: Session, user: User, limit: int = 5) -> dict[str
 
 
 def tool_cancel_order(db: Session, user: User, order_id: str) -> dict[str, Any]:
-    order = db.query(Order).filter(Order.id == order_id, Order.user_id == user.id).first()
-    if not order:
-        raise HTTPException(status_code=404, detail=f"Order '{order_id}' not found.")
-    if order.status in ("OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"):
-        raise HTTPException(
-            status_code=400, detail=f"Order in status '{order.status}' cannot be cancelled."
-        )
-    order.status = "CANCELLED"
-    db.add(
-        OrderEvent(
-            id=f"ev_{uuid.uuid4().hex[:16]}",
-            order_id=order.id,
-            status="CANCELLED",
-            payload={"reason": "user_cancelled"},
-        )
-    )
-    db.commit()
-    db.refresh(order)
-    return serialize_order(order)
+    return cancel_user_order(db, user, order_id)
 
 
 # ---- FastMCP tool registrations (external clients over /mcp) ----

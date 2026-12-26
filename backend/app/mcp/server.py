@@ -19,6 +19,7 @@ from app.services.commerce import (
     ORDER_LIFECYCLE,
     add_dish_to_cart,
     check_diet_allowed,
+    clear_cart,
     create_order_preview,
     estimate_eta_minutes,
     get_allergen_conflicts,
@@ -189,6 +190,10 @@ def tool_remove_from_cart(db: Session, user: User, dish_id: str) -> dict[str, An
     return remove_cart_item(db, user, dish_id=dish_id)
 
 
+def tool_clear_cart(db: Session, user: User) -> dict[str, Any]:
+    return clear_cart(db, user)
+
+
 def tool_view_cart(db: Session, user: User) -> dict[str, Any]:
     return serialize_cart(db, user)
 
@@ -298,6 +303,12 @@ def update_cart_item(dish_id: str, quantity: int) -> dict[str, Any]:
 def remove_from_cart(dish_id: str) -> dict[str, Any]:
     """Remove a dish from the authenticated user's cart (useful for swaps like 'swap the paneer')."""
     return _with_authenticated_user(lambda db, user: tool_remove_from_cart(db, user, dish_id))
+
+
+@mcp.tool
+def clear_cart_tool() -> dict[str, Any]:
+    """Empty all items from the authenticated user's cart in one step."""
+    return _with_authenticated_user(lambda db, user: tool_clear_cart(db, user))
 
 
 @mcp.tool
@@ -434,6 +445,14 @@ GROQ_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "clear_cart",
+            "description": "Empty ALL items from the user's cart in ONE step (use whenever user says 'clear cart', 'empty cart', 'start over').",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "view_cart",
             "description": "View the authenticated user's current cart and totals.",
             "parameters": {"type": "object", "properties": {}},
@@ -506,6 +525,8 @@ def dispatch_tool_for_user(
             return tool_update_cart_item(db, user, **clean_args)
         if name == "remove_from_cart":
             return tool_remove_from_cart(db, user, **clean_args)
+        if name == "clear_cart":
+            return tool_clear_cart(db, user)
         if name == "view_cart":
             return tool_view_cart(db, user)
         if name == "preview_order":

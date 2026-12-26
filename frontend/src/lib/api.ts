@@ -12,13 +12,15 @@ import type {
 const TOKEN_STORAGE_KEY = 'twiggy_auth_jwt';
 
 export function getStoredJwt(): string | null {
-  return localStorage.getItem(TOKEN_STORAGE_KEY);
+  return sessionStorage.getItem(TOKEN_STORAGE_KEY);
 }
 
 export function setStoredJwt(token: string | null): void {
   if (token) {
-    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
   } else {
+    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    // Clean up any legacy persistent token so fresh links always show Sign in / Log in
     localStorage.removeItem(TOKEN_STORAGE_KEY);
   }
 }
@@ -60,6 +62,28 @@ export async function ensureBackendToken(_profile: UserProfile): Promise<string>
     throw new Error('SESSION_EXPIRED: Please log in again.');
   }
   return existing;
+}
+
+export async function apiFetchProfile(): Promise<UserProfile> {
+  const res = await apiFetch<{
+    name: string;
+    email: string;
+    city: string;
+    address: string;
+    diet: UserProfile['diet'];
+    allergens: string[];
+    budget: number;
+  }>('/api/profile', {});
+  return {
+    name: res.name,
+    email: res.email,
+    city: res.city,
+    address: res.address,
+    diet: res.diet,
+    allergens: res.allergens || [],
+    budget: res.budget,
+    loggedIn: true,
+  };
 }
 
 export async function apiSyncProfile(profile: UserProfile): Promise<void> {
@@ -624,7 +648,7 @@ export async function apiVoiceStt(
 export async function apiVoiceTts(
   profile: UserProfile,
   text: string,
-  languageCode = 'hi-IN',
+  languageCode = 'auto',
 ): Promise<{ audio_base64: string; content_type: string; tts_latency_ms: number }> {
   const jwt = await ensureBackendToken(profile);
   return apiFetch(

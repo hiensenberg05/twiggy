@@ -7,6 +7,7 @@ Calls the exact same 8 MCP tool functions exposed on /mcp.
 """
 
 import json
+import threading
 import time
 from typing import Any
 from groq import Groq
@@ -49,7 +50,7 @@ def _build_system_prompt(
         "5. Never call place_order directly for checkout from the chat or voice UI. When the user wants to review, confirm, or proceed with an order ('yes', 'confirm', 'proceed', 'order it', 'checkout'), call `preview_order` FIRST and tell them the Twiggy Pay payment gateway popup is open to complete payment safely.\n"
         "6. If preview_order returns requires_extra_approval=true (total > ₹2,000), explicitly ask the user to confirm the high-value amount before calling place_order with extra_approved=true.\n"
         "7. PREFERRED FOR RECOMMENDATIONS: When a user asks for food suggestions (e.g. 'spicy under 300', 'light jain lunch', 'what should I eat', 'bhai 300 ke andar spicy veg mangwa de'), call `get_recommendations` FIRST — it already checks past orders ('Your Usual'), current cart pairings, open restaurants, ETAs, diet, allergens, and deduplicates dishes in one fast call!\n"
-        "8. HINGLISH SUPPORT: Understand Hindi, English, and Hinglish naturally (e.g., '300 ke andar', 'bina peanut', 'teekha', 'meetha', 'halka', 'do plate', 'jaldi bhejo'). If the user speaks or writes in Hinglish/Hindi, reply warmly in natural Hinglish (Roman script) while keeping tool arguments, dish names, and exact ₹ prices accurate. Never relax ANY guardrail in Hinglish!\n"
+        "8. LANGUAGE & SCRIPT RULE: Understand English, Hindi, and Hinglish naturally (e.g., '300 ke andar', 'bina peanut', 'teekha', 'meetha', 'halka', 'do plate', 'jaldi bhejo'). ALWAYS reply in clean, simple English (Latin/Roman script) — NEVER use Devanagari script, and NEVER switch to Hinglish words when the user wrote or spoke in English! Never relax ANY guardrail in any language.\n"
         "9. Keep replies concise, helpful, mention exact ₹ prices, dish names, ETA, and why you recommended each pick (e.g. fast delivery, matches your spice/budget, pairs with cart, or your usual).\n"
         "10. STRICT DOMAIN SCOPE: You are ONLY a Twiggy food ordering assistant. If the user asks anything unrelated to food, dishes, restaurants, dietary preferences, allergies, carts, orders, or their Twiggy taste memories (e.g., politics, trivia, coding, math, news, weather, general knowledge), politely decline in ONE short sentence and redirect back to ordering food. NEVER answer off-topic questions."
     )
@@ -97,7 +98,10 @@ def run_genie_agent(
     user_message: str,
     history: list[dict[str, str]] | None = None,
     max_turns: int = 6,
+    cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
+    def _cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
     if not settings.GROQ_API_KEY:
         raise RuntimeError("GROQ_API_KEY is not configured in .env")
 
@@ -148,6 +152,9 @@ def run_genie_agent(
                 messages.append({"role": h["role"], "content": h["content"]})
         messages.append({"role": "user", "content": user_message})
         for turn_idx in range(max_turns):
+            if _cancelled():
+                final_reply = "Interrupted."
+                break
             with start_observation(
                 name=f"groq_turn_{turn_idx + 1}",
                 as_type="generation",
@@ -200,6 +207,8 @@ def run_genie_agent(
             )
 
             for tc in tool_calls:
+                if _cancelled():
+                    break
                 fn_name = tc.function.name
                 try:
                     fn_args = json.loads(tc.function.arguments or "{}")
@@ -277,14 +286,16 @@ def run_genie_agent(
                     }
                 )
 
-        if not final_reply:
+        if _cancelled():
+            final_reply = ""
+        elif not final_reply:
             # Force one final summary pass without tools so user always gets a structured answer
             try:
                 summary_resp, model_used = _call_groq_with_fallback(client, messages, tool_choice="none")
                 final_reply = summary_resp.choices[0].message.content or ""
             except Exception:
                 final_reply = ""
-        if not final_reply:
+        if not final_reply and not _cancelled():
             final_reply = "Here are the best matching safe dishes I found from our live menu — click any dish below to customize or add to cart."
 
         if root_span is not None:
@@ -306,8 +317,9 @@ def run_genie_agent(
                 pass
     flush_traces()
 
-    # Post-response background extraction (heuristic-gated, never delays chat reply)
-    spawn_remember_task(user.id, user_message)
+    # Post-response background extraction (skip if interrupted!)
+    if not _cancelled():
+        spawn_remember_task(user.id, user_message)
 
     latency_ms = round((time.perf_counter() - started) * 1000)
     # Deduplicate dishes by base name so cards show 3 genuinely different dishes
@@ -325,6 +337,7 @@ def run_genie_agent(
 
     return {
         "reply": final_reply,
+        "interrupted": _cancelled(),
         "trace_id": trace_id,
         "steps": steps,
         "dishes": unique_dishes,

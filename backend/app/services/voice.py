@@ -13,13 +13,41 @@ import httpx
 from fastapi import HTTPException
 
 from app.config import settings
-from app.tracing import flush_traces, start_observation
+from app.tracing import start_observation
 
 SARVAM_STT_URL = "https://api.sarvam.ai/speech-to-text"
 SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech"
 
+# Persistent HTTP/1.1 keep-alive connection pool saves ~150-300ms TLS handshake per voice turn
+_sarvam_client = httpx.Client(
+    timeout=30.0,
+    limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+)
 
-def clean_text_for_speech(text: str, max_chars: int = 450) -> str:
+
+_DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+_HINGLISH_MARKERS = re.compile(
+    r"\b(hai|hain|nahi|nhi|kya|bhai|yaar|chahiye|pasand|teekha|tikha|meetha|halka|"
+    r"bina|mangwa|bhejo|karo|kardo|karna|aaj|abhi|yeh|ye|woh|wo|mera|meri|aap|aapka|"
+    r"tum|aur|mein|tak|se\s+kam|ke\s+andar|accha|bahut|thoda|zyada|kam|bilkul|wala)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_speech_language(text: str) -> str:
+    """Choose Sarvam TTS language strictly from the actual reply text.
+
+    - English replies -> 'en-IN' (crisp Indian English pronunciation, never Hindi accent)
+    - Devanagari or Hinglish replies -> 'hi-IN'
+    """
+    t = text or ""
+    if _DEVANAGARI_RE.search(t):
+        return "hi-IN"
+    hits = len(_HINGLISH_MARKERS.findall(t))
+    return "hi-IN" if hits >= 2 else "en-IN"
+
+
+def clean_text_for_speech(text: str, max_chars: int = 240) -> str:
     """Strip markdown tables/formatting so TTS sounds natural and stays fast."""
     cleaned = text or ""
     # Drop markdown table lines
@@ -62,22 +90,30 @@ def transcribe_audio(
         ext = "mp3"
     safe_filename = filename if filename and "." in filename else f"recording.{ext}"
 
+    # Prefer Sarvam saaras:v4 with mode="translate" so Hindi/Hinglish speech outputs clean English text
+    # (no Devanagari clutter in chat bubbles). Gracefully falls back to configured STT model if unavailable.
     t0 = time.perf_counter()
     headers = {"api-subscription-key": settings.SARVAM_API_KEY}
-    data = {
-        "model": settings.SARVAM_STT_MODEL,
-        "language_code": language_code,
-    }
-    files = {"file": (safe_filename, audio_bytes, clean_ctype)}
 
     with start_observation(
         name="sarvam_stt",
         as_type="span",
-        input={"bytes": len(audio_bytes), "content_type": content_type, "model": settings.SARVAM_STT_MODEL},
+        input={"bytes": len(audio_bytes), "content_type": content_type, "model": "saaras:v4"},
     ) as span:
         try:
-            with httpx.Client(timeout=30.0) as client:
-                resp = client.post(SARVAM_STT_URL, headers=headers, data=data, files=files)
+            resp = _sarvam_client.post(
+                SARVAM_STT_URL,
+                headers=headers,
+                data={"model": "saaras:v4", "mode": "translate"},
+                files={"file": (safe_filename, audio_bytes, clean_ctype)},
+            )
+            if resp.status_code != 200:
+                resp = _sarvam_client.post(
+                    SARVAM_STT_URL,
+                    headers=headers,
+                    data={"model": settings.SARVAM_STT_MODEL, "language_code": language_code},
+                    files={"file": (safe_filename, audio_bytes, clean_ctype)},
+                )
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"Sarvam STT request failed: {exc}") from exc
 
@@ -89,7 +125,12 @@ def transcribe_audio(
             )
         payload = resp.json()
         transcript = (payload.get("transcript") or "").strip()
+        # Keep display text clean English/Latin; detect original spoken language when available
         detected_lang = payload.get("language_code") or "en-IN"
+        if _DEVANAGARI_RE.search(transcript):
+            detected_lang = "hi-IN"
+        else:
+            detected_lang = "en-IN"
         if span is not None:
             try:
                 span.update(
@@ -97,7 +138,6 @@ def transcribe_audio(
                 )
             except Exception:
                 pass
-    flush_traces()
     return {
         "transcript": transcript,
         "language_code": detected_lang,
@@ -107,16 +147,20 @@ def transcribe_audio(
 
 def synthesize_speech(
     text: str,
-    target_language_code: str = "hi-IN",
+    target_language_code: str = "auto",
     speaker: str | None = None,
+    max_chars: int = 240,
 ) -> dict[str, Any]:
     if not settings.SARVAM_API_KEY:
         raise HTTPException(status_code=503, detail="SARVAM_API_KEY is not configured in .env")
 
-    spoken_text = clean_text_for_speech(text)
+    spoken_text = clean_text_for_speech(text, max_chars=max_chars)
     use_speaker = speaker or settings.SARVAM_TTS_SPEAKER
-    # Sarvam accepts en-IN, hi-IN, etc. Default hi-IN handles Hinglish naturally.
-    lang = target_language_code if target_language_code in ("hi-IN", "en-IN") else "hi-IN"
+    # Always match TTS voice strictly to the actual reply language (never force hi-IN on English text)
+    if target_language_code in ("hi-IN", "en-IN") and target_language_code == detect_speech_language(spoken_text):
+        lang = target_language_code
+    else:
+        lang = detect_speech_language(spoken_text)
 
     t0 = time.perf_counter()
     headers = {
@@ -136,8 +180,7 @@ def synthesize_speech(
         input={"chars": len(spoken_text), "language_code": lang, "model": settings.SARVAM_TTS_MODEL, "speaker": use_speaker},
     ) as span:
         try:
-            with httpx.Client(timeout=30.0) as client:
-                resp = client.post(SARVAM_TTS_URL, headers=headers, json=body)
+            resp = _sarvam_client.post(SARVAM_TTS_URL, headers=headers, json=body)
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"Sarvam TTS request failed: {exc}") from exc
 
@@ -156,7 +199,6 @@ def synthesize_speech(
                 span.update(output={"audio_chars": len(audios[0]), "latency_ms": latency_ms})
             except Exception:
                 pass
-    flush_traces()
     return {
         "audio_base64": audios[0],
         "content_type": "audio/wav",

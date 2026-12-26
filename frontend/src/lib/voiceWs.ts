@@ -22,6 +22,12 @@ export type VoiceWsEvent =
       } | null;
     }
   | {
+      type: 'agent_chunk';
+      conversation_id?: string | null;
+      text: string;
+      done?: boolean;
+    }
+  | {
       type: 'tts';
       message_id?: string | null;
       audio_base64: string;

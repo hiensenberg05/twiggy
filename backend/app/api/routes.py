@@ -614,7 +614,7 @@ def agent_feedback(
 
 class TtsRequest(BaseModel):
     text: str
-    language_code: str = "hi-IN"
+    language_code: str = "auto"
     speaker: str | None = None
 
 

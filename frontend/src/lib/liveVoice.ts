@@ -25,14 +25,17 @@ export class LiveVoiceController {
   private isUserSpeaking = false;
   private speechStartedAt = 0;
   private lastLoudAt = 0;
+  private loudStreak = 0;
   private isAgentBusyFn: () => boolean;
   private callbacks: LiveVoiceCallbacks;
 
-  // Tuned thresholds for normalized laptop mic audio
-  private readonly NORMAL_THRESHOLD = 0.018;
-  private readonly BARGE_IN_THRESHOLD = 0.048; // Slightly higher to ignore speaker bleed
-  private readonly SILENCE_END_MS = 1000;
-  private readonly MIN_UTTERANCE_MS = 300;
+  // Tuned thresholds for normalized laptop mic audio (fast turnaround + echo protection)
+  private readonly NORMAL_THRESHOLD = 0.024;
+  private readonly BARGE_IN_THRESHOLD = 0.075;
+  private readonly NORMAL_STREAK_FRAMES = 2; // ~130ms fast speech start
+  private readonly BARGE_IN_STREAK_FRAMES = 4; // ~260ms sustained speech to interrupt TTS
+  private readonly SILENCE_END_MS = 650; // Cuts ~400ms dead wait per turn
+  private readonly MIN_UTTERANCE_MS = 450;
 
   constructor(callbacks: LiveVoiceCallbacks, isAgentBusy: () => boolean) {
     this.callbacks = callbacks;
@@ -78,19 +81,24 @@ export class LiveVoiceController {
         const now = Date.now();
         const busy = this.isAgentBusyFn();
         const threshold = busy ? this.BARGE_IN_THRESHOLD : this.NORMAL_THRESHOLD;
+        const neededStreak = busy ? this.BARGE_IN_STREAK_FRAMES : this.NORMAL_STREAK_FRAMES;
 
         if (rms >= threshold) {
           this.lastLoudAt = now;
-          if (!this.isUserSpeaking) {
+          this.loudStreak += 1;
+          if (!this.isUserSpeaking && this.loudStreak >= neededStreak) {
             this.isUserSpeaking = true;
             this.speechStartedAt = now;
             this.callbacks.onSpeechStart(busy);
             this.beginRecording();
           }
-        } else if (this.isUserSpeaking && now - this.lastLoudAt >= this.SILENCE_END_MS) {
-          const duration = now - this.speechStartedAt;
-          this.isUserSpeaking = false;
-          this.finishRecording(duration >= this.MIN_UTTERANCE_MS);
+        } else {
+          this.loudStreak = 0;
+          if (this.isUserSpeaking && now - this.lastLoudAt >= this.SILENCE_END_MS) {
+            const duration = now - this.speechStartedAt;
+            this.isUserSpeaking = false;
+            this.finishRecording(duration >= this.MIN_UTTERANCE_MS);
+          }
         }
       }, 65);
     } catch {
@@ -124,7 +132,7 @@ export class LiveVoiceController {
       const baseType = (rec.mimeType || 'audio/webm').split(';')[0].trim();
       const blob = new Blob(this.chunks, { type: baseType });
       this.chunks = [];
-      if (blob.size > 1000) {
+      if (blob.size > 2500) {
         this.callbacks.onUtteranceReady(blob);
       }
     };

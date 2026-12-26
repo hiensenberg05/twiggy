@@ -37,6 +37,7 @@ import {
   apiFetchMcpTokens,
   apiFetchMemories,
   apiFetchOrders,
+  apiFetchProfile,
   apiImproveMemories,
   apiLogin,
   apiPlaceOrder,
@@ -51,6 +52,7 @@ import {
   apiVoiceStt,
   apiVoiceTts,
   ensureBackendToken,
+  getStoredJwt,
   setStoredJwt,
   subscribeOrderStream,
 } from './lib/api';
@@ -109,17 +111,16 @@ export default function App() {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [dishes, setDishes] = useState<Dish[]>([]);
   const [loading, setLoading] = useState(true);
+  const [authChecking, setAuthChecking] = useState(() => Boolean(getStoredJwt()));
   const [error, setError] = useState<string | null>(null);
 
-  const [profile, setProfile] = useState<UserProfile>(() =>
-    readStorage('twiggy_profile', DEFAULT_PROFILE),
-  );
-  const [cart, setCart] = useState<CartItem[]>(() => readStorage('twiggy_cart', []));
+  const [profile, setProfile] = useState<UserProfile>({ ...DEFAULT_PROFILE, loggedIn: false });
+  const [cart, setCart] = useState<CartItem[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>(() =>
     readStorage('twiggy_saved', ['R001']),
   );
-  const [orders, setOrders] = useState<Order[]>(() => readStorage('twiggy_orders', []));
-  const [tokens, setTokens] = useState<McpToken[]>(() => readStorage('twiggy_tokens', []));
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [tokens, setTokens] = useState<McpToken[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const activeConversationIdRef = useRef<string | null>(null);
@@ -143,6 +144,8 @@ export default function App() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const unlockedAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsObjectUrlRef = useRef<string | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const ttsGenRef = useRef(0);
   const voiceWsRef = useRef<VoiceWsClient | null>(null);
@@ -167,6 +170,23 @@ export default function App() {
   };
 
   useEffect(() => {
+    // Only restore session if this browser tab actually has a valid live JWT
+    const jwt = getStoredJwt();
+    if (jwt) {
+      void apiFetchProfile()
+        .then((remoteProfile) => {
+          setProfile(remoteProfile);
+        })
+        .catch(() => {
+          setStoredJwt(null);
+          setProfile({ ...DEFAULT_PROFILE, loggedIn: false });
+        })
+        .finally(() => {
+          setAuthChecking(false);
+        });
+    } else {
+      setAuthChecking(false);
+    }
     loadDataset()
       .then((data) => {
         setRestaurants(data.restaurants);
@@ -521,6 +541,13 @@ export default function App() {
         });
         void syncOrdersFromBackend();
         void syncConversationsFromBackend();
+      } else if (ev.type === 'agent_chunk') {
+        const targetId = lastAssistantMsgIdRef.current;
+        if (targetId) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === targetId ? { ...m, content: ev.text } : m)),
+          );
+        }
       } else if (ev.type === 'tts') {
         const targetId = ev.message_id || lastAssistantMsgIdRef.current;
         if (targetId) {
@@ -533,24 +560,44 @@ export default function App() {
           );
           setSpeakingMessageId(targetId);
         }
-        if (audioPlayerRef.current) {
-          audioPlayerRef.current.pause();
-          audioPlayerRef.current = null;
+        if (ttsObjectUrlRef.current) {
+          URL.revokeObjectURL(ttsObjectUrlRef.current);
+          ttsObjectUrlRef.current = null;
         }
-        setIsSpeaking(true);
-        const audio = new Audio(`data:${ev.content_type};base64,${ev.audio_base64}`);
+        // Convert base64 WAV to Blob URL and play on the user-gesture-unlocked Audio element
+        // so Chrome autoplay policy NEVER silences Live Voice responses!
+        let playSrc = `data:${ev.content_type};base64,${ev.audio_base64}`;
+        try {
+          const bin = atob(ev.audio_base64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const url = URL.createObjectURL(new Blob([bytes], { type: ev.content_type || 'audio/wav' }));
+          ttsObjectUrlRef.current = url;
+          playSrc = url;
+        } catch {
+          // fallback to data URL
+        }
+        const audio = unlockedAudioRef.current || new Audio();
+        audio.pause();
+        audio.src = playSrc;
+        audio.volume = 1;
+        audio.muted = false;
         audioPlayerRef.current = audio;
+        setIsSpeaking(true);
         const done = () => {
           setIsSpeaking(false);
           setSpeakingMessageId(null);
         };
         audio.onended = done;
         audio.onerror = done;
-        void audio.play().catch(done);
+        void audio.play().catch((err) => {
+          console.warn('TTS autoplay blocked:', err);
+          notify('Click Speak once if your browser blocked autoplay audio.');
+          done();
+        });
       } else if (ev.type === 'interrupted') {
+        stopAudioOnly();
         setIsThinking(false);
-        setIsSpeaking(false);
-        setSpeakingMessageId(null);
       } else if (ev.type === 'error') {
         setIsThinking(false);
         setIsSpeaking(false);
@@ -695,22 +742,35 @@ export default function App() {
             name: creds.name,
             email: creds.email,
             password: creds.password,
-            city: creds.city || profile.city,
-            address: profile.address,
-            diet: creds.diet || profile.diet,
-            allergens: profile.allergens,
-            budget: profile.budget,
+            city: creds.city || 'Bengaluru',
+            address: DEFAULT_PROFILE.address,
+            diet: creds.diet || 'veg',
+            allergens: [],
+            budget: DEFAULT_PROFILE.budget,
           })
         : await apiLogin({ email: creds.email, password: creds.password });
 
-    const nextProfile: UserProfile = {
-      ...profile,
+    // Load the authenticated user's REAL profile from Neon (never inherit previous user's localStorage!)
+    let nextProfile: UserProfile = {
+      ...DEFAULT_PROFILE,
       name: res.name,
       email: res.email,
-      city: creds.city || profile.city,
-      diet: creds.diet || profile.diet,
+      city: creds.city || 'Bengaluru',
+      diet: creds.diet || 'veg',
+      allergens: [],
       loggedIn: true,
     };
+    try {
+      nextProfile = await apiFetchProfile();
+    } catch {
+      // fall back to auth response fields
+    }
+    setCart([]);
+    setOrders([]);
+    setConversations([]);
+    setActiveConversationId(null);
+    setMemories([]);
+    setMessages([WELCOME_MSG]);
     setProfile(nextProfile);
     setPage('discover');
     await syncCartFromBackend();
@@ -726,7 +786,11 @@ export default function App() {
 
   const handleLogout = () => {
     setStoredJwt(null);
-    setProfile((prev) => ({ ...prev, loggedIn: false }));
+    localStorage.removeItem('twiggy_profile');
+    localStorage.removeItem('twiggy_cart');
+    localStorage.removeItem('twiggy_orders');
+    localStorage.removeItem('twiggy_tokens');
+    setProfile({ ...DEFAULT_PROFILE, loggedIn: false });
     setCart([]);
     setOrders([]);
     setTokens([]);
@@ -799,7 +863,18 @@ export default function App() {
     }
     if (audioPlayerRef.current) {
       audioPlayerRef.current.pause();
+      audioPlayerRef.current.currentTime = 0;
+      audioPlayerRef.current.onended = null;
+      audioPlayerRef.current.onerror = null;
       audioPlayerRef.current = null;
+    }
+    if (unlockedAudioRef.current) {
+      unlockedAudioRef.current.pause();
+      unlockedAudioRef.current.currentTime = 0;
+    }
+    if (ttsObjectUrlRef.current) {
+      URL.revokeObjectURL(ttsObjectUrlRef.current);
+      ttsObjectUrlRef.current = null;
     }
     setIsSpeaking(false);
     setSpeakingMessageId(null);
@@ -834,6 +909,22 @@ export default function App() {
       voiceWsRef.current?.interrupt();
       notify('Live Voice call ended.');
       return;
+    }
+
+    // Unlock a reusable Audio element INSIDE the user click gesture so Chrome allows
+    // async WebSocket TTS playback automatically with zero clicks needed!
+    try {
+      const el = unlockedAudioRef.current || new Audio();
+      // Tiny silent WAV (44 bytes) unlocks playback permission cleanly
+      el.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+      el.muted = true;
+      void el.play().then(() => {
+        el.pause();
+        el.muted = false;
+      }).catch(() => {});
+      unlockedAudioRef.current = el;
+    } catch {
+      // ignore
     }
 
     setVoiceReplyEnabled(true);
@@ -901,7 +992,7 @@ export default function App() {
     }
   };
 
-  const playTtsForMessage = async (messageId: string, text: string, langCode = 'hi-IN') => {
+  const playTtsForMessage = async (messageId: string, text: string, langCode = 'auto') => {
     // Clicking Speak on the active/loading message acts as an immediate Stop/Interrupt!
     if (speakingMessageId === messageId) {
       voiceWsRef.current?.interrupt();
@@ -1002,7 +1093,7 @@ export default function App() {
       await syncOrdersFromBackend();
       void syncConversationsFromBackend();
       if (voiceReplyEnabled) {
-        void playTtsForMessage(enriched.id, enriched.content, sttMeta?.lang || 'hi-IN');
+        void playTtsForMessage(enriched.id, enriched.content, 'auto');
       }
     } catch (err) {
       if (controller.signal.aborted) {
@@ -1166,11 +1257,13 @@ export default function App() {
   const subtotal = cart.reduce((acc, i) => acc + i.unitPrice * i.quantity, 0);
   const totals = calcCartTotals(subtotal);
 
-  if (loading) {
+  if (loading || authChecking) {
     return (
       <div className="min-h-screen bg-[#0c0c0e] flex flex-col items-center justify-center gap-3 text-zinc-400">
         <Loader2 className="w-7 h-7 animate-spin text-[#f0264c]" />
-        <p className="text-xs font-medium">Loading 120 restaurants &amp; 3,000 dishes...</p>
+        <p className="text-xs font-medium">
+          {authChecking ? 'Restoring your session...' : 'Loading 120 restaurants & 3,000 dishes...'}
+        </p>
       </div>
     );
   }

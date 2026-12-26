@@ -4,6 +4,7 @@ import asyncio
 from contextlib import suppress
 import base64
 import json
+import threading
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.agent.genie import run_genie_agent
@@ -42,25 +43,34 @@ async def voice_websocket(websocket: WebSocket):
     await websocket.send_json({"type": "ready", "user_id": user_id})
 
     active_task: asyncio.Task | None = None
+    active_cancel: threading.Event | None = None
 
     async def cancel_active():
-        nonlocal active_task
+        nonlocal active_task, active_cancel
+        if active_cancel is not None:
+            active_cancel.set()
         if active_task and not active_task.done():
             active_task.cancel()
             with suppress(asyncio.CancelledError):
                 await active_task
         active_task = None
+        active_cancel = None
 
-    async def handle_turn(payload: dict):
+    async def handle_turn(payload: dict, cancel_event: threading.Event):
         turn_db = SessionLocal()
         try:
             turn_user = resolve_user_from_token(turn_db, token)
             kind = payload.get("type")
 
+            if cancel_event.is_set():
+                return
+
             if kind == "tts":
                 text = payload.get("text", "")
-                lang = payload.get("language_code", "hi-IN")
+                lang = payload.get("language_code", "auto")
                 tts_res = await asyncio.to_thread(synthesize_speech, text, lang)
+                if cancel_event.is_set():
+                    return
                 await websocket.send_json(
                     {
                         "type": "tts",
@@ -72,7 +82,7 @@ async def voice_websocket(websocket: WebSocket):
 
             user_message = payload.get("message", "")
             stt_ms = None
-            lang_code = payload.get("language_code", "hi-IN")
+            lang_code = payload.get("language_code", "auto")
 
             if kind == "audio":
                 b64 = payload.get("audio_base64", "")
@@ -84,6 +94,8 @@ async def voice_websocket(websocket: WebSocket):
                     payload.get("mime_type", "audio/webm"),
                     "unknown",
                 )
+                if cancel_event.is_set():
+                    return
                 user_message = stt_res["transcript"]
                 stt_ms = stt_res["stt_latency_ms"]
                 lang_code = stt_res["language_code"]
@@ -104,8 +116,12 @@ async def voice_websocket(websocket: WebSocket):
                     conv = None
 
             agent_res = await asyncio.to_thread(
-                run_genie_agent, turn_db, turn_user, user_message, history
+                run_genie_agent, turn_db, turn_user, user_message, history, 6, cancel_event
             )
+            if cancel_event.is_set() or agent_res.get("interrupted"):
+                with suppress(Exception):
+                    await websocket.send_json({"type": "interrupted"})
+                return
             if conv is not None:
                 try:
                     append_message(
@@ -127,6 +143,8 @@ async def voice_websocket(websocket: WebSocket):
                     agent_res["conversation_title"] = conv.title
                 except Exception:
                     pass
+            # Stream textual reply immediately in fast progressive chunks so user sees words right away
+            full_text = agent_res.get("reply") or ""
             await websocket.send_json(
                 {
                     "type": "agent",
@@ -134,13 +152,45 @@ async def voice_websocket(websocket: WebSocket):
                     "stt_latency_ms": stt_ms,
                     "language_code": lang_code,
                     **agent_res,
+                    "reply": "",
                 }
             )
-
-            if payload.get("voice_reply"):
-                tts_res = await asyncio.to_thread(
-                    synthesize_speech, agent_res["reply"], lang_code or "hi-IN"
+            # Launch TTS concurrently while text streams progressively to the UI!
+            tts_task: asyncio.Task | None = None
+            if payload.get("voice_reply") and not cancel_event.is_set():
+                tts_task = asyncio.create_task(
+                    asyncio.to_thread(synthesize_speech, full_text, "auto", None, 200)
                 )
+
+            words = full_text.split(" ")
+            acc = ""
+            chunk_size = max(1, len(words) // 8) if len(words) > 16 else 3
+            for i in range(0, len(words), chunk_size):
+                if cancel_event.is_set():
+                    if tts_task:
+                        tts_task.cancel()
+                    with suppress(Exception):
+                        await websocket.send_json({"type": "interrupted"})
+                    return
+                piece = " ".join(words[i : i + chunk_size])
+                acc = f"{acc} {piece}".strip() if acc else piece
+                await websocket.send_json(
+                    {
+                        "type": "agent_chunk",
+                        "conversation_id": agent_res.get("conversation_id"),
+                        "text": acc,
+                        "done": i + chunk_size >= len(words),
+                    }
+                )
+                await asyncio.sleep(0.018)
+
+            if tts_task is not None:
+                if cancel_event.is_set():
+                    tts_task.cancel()
+                    return
+                tts_res = await tts_task
+                if cancel_event.is_set():
+                    return
                 await websocket.send_json({"type": "tts", **tts_res})
 
         except asyncio.CancelledError:
@@ -168,9 +218,10 @@ async def voice_websocket(websocket: WebSocket):
                 continue
 
             if msg_type in ("audio", "text", "tts"):
-                # Barge-in: any new turn cancels an in-flight turn immediately
+                # Barge-in: immediately set cancel_event on the running worker thread + cancel task
                 await cancel_active()
-                active_task = asyncio.create_task(handle_turn(msg))
+                active_cancel = threading.Event()
+                active_task = asyncio.create_task(handle_turn(msg, active_cancel))
 
     except WebSocketDisconnect:
         await cancel_active()

@@ -200,10 +200,17 @@ export async function apiSendGenieChat(params: {
       body: JSON.stringify({
         message: params.message,
         conversation_id: params.conversationId || undefined,
-        history: params.history.slice(-8).map((m) => ({
-          role: m.role,
-          content: m.content,
-        })),
+        history: params.history.slice(-12).map((m) => {
+          let content = m.content;
+          if (m.role === 'assistant' && m.dishes && m.dishes.length > 0) {
+            const tags = m.dishes
+              .slice(0, 4)
+              .map((item) => `${item.dish.id} ${item.dish.name} (@ ${item.restaurant.id} ${item.restaurant.name} ₹${item.dish.price})`)
+              .join('; ');
+            content = `${content}\n[Shown dishes: ${tags}]`;
+          }
+          return { role: m.role, content };
+        }),
       }),
       signal: params.signal,
     },

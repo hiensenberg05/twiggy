@@ -126,6 +126,15 @@ def tool_get_menu(
 ) -> dict[str, Any]:
     restaurant = db.query(Restaurant).filter(Restaurant.id == restaurant_id).first()
     if not restaurant:
+        # Gracefully accept restaurant name or slug (e.g. 'Desi Cafe 55' / 'desi_cafe_55') to save 2 LLM turns
+        norm_name = restaurant_id.replace("_", " ").replace("-", " ").strip()
+        restaurant = (
+            db.query(Restaurant)
+            .filter(Restaurant.name.ilike(f"%{norm_name}%"))
+            .order_by(Restaurant.is_open.desc(), Restaurant.rating.desc())
+            .first()
+        )
+    if not restaurant:
         raise HTTPException(status_code=404, detail=f"Restaurant '{restaurant_id}' not found.")
 
     profile = get_or_create_profile(db, user)
@@ -213,6 +222,20 @@ def tool_track_order(db: Session, user: User, order_id: str) -> dict[str, Any]:
     if not order:
         raise HTTPException(status_code=404, detail=f"Order '{order_id}' not found.")
     return serialize_order(order)
+
+
+def tool_list_recent_orders(db: Session, user: User, limit: int = 5) -> dict[str, Any]:
+    rows = (
+        db.query(Order)
+        .filter(Order.user_id == user.id)
+        .order_by(Order.created_at.desc())
+        .limit(max(1, min(limit, 10)))
+        .all()
+    )
+    return {
+        "count": len(rows),
+        "orders": [serialize_order(o) for o in rows],
+    }
 
 
 def tool_cancel_order(db: Session, user: User, order_id: str) -> dict[str, Any]:
@@ -338,6 +361,12 @@ def track_order(order_id: str) -> dict[str, Any]:
 
 
 @mcp.tool
+def list_recent_orders(limit: int = 5) -> dict[str, Any]:
+    """List the authenticated user's most recent orders (use for 'track my order', 'where is my food', 'past orders')."""
+    return _with_authenticated_user(lambda db, user: tool_list_recent_orders(db, user, limit))
+
+
+@mcp.tool
 def cancel_order(order_id: str) -> dict[str, Any]:
     """Cancel an eligible order belonging to the authenticated user."""
     return _with_authenticated_user(lambda db, user: tool_cancel_order(db, user, order_id))
@@ -361,6 +390,9 @@ GROQ_TOOLS: list[dict[str, Any]] = [
                     "max_spice": {"type": ["integer", "null"]},
                     "max_eta": {"type": ["integer", "null"]},
                     "limit": {"type": ["integer", "null"]},
+                    "diet": {"type": ["string", "null"], "enum": ["veg", "jain", "eggetarian", "nonveg", None]},
+                    "exclude_allergen": {"type": ["string", "null"]},
+                    "sort_by": {"type": ["string", "null"], "enum": ["score", "price_asc", "rating_desc", None]},
                 },
             },
         },
@@ -483,6 +515,17 @@ GROQ_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "list_recent_orders",
+            "description": "List the authenticated user's most recent orders with order_id, status, ETA, items, and total. Use whenever user asks 'track my order', 'where is my order', 'payment done', or 'past orders' without giving an order_id.",
+            "parameters": {
+                "type": "object",
+                "properties": {"limit": {"type": ["integer", "null"]}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "track_order",
             "description": "Track an existing order by order_id.",
             "parameters": {
@@ -535,6 +578,8 @@ def dispatch_tool_for_user(
             return tool_place_order(db, user, confirmation_id=clean_args["confirmation_id"], extra_approved=False)
         if name == "track_order":
             return tool_track_order(db, user, **clean_args)
+        if name == "list_recent_orders":
+            return tool_list_recent_orders(db, user, **clean_args)
         if name == "cancel_order":
             return tool_cancel_order(db, user, **clean_args)
         return {"error": "UNKNOWN_TOOL", "detail": f"Unknown tool '{name}'."}

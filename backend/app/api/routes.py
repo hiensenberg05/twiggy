@@ -52,7 +52,7 @@ from app.services.chat_history import (
     delete_conversation,
     get_conversation_messages,
     get_or_create_conversation,
-    get_recent_history_for_agent,
+    get_session_state_for_agent,
     list_conversations,
 )
 from app.services.memory import (
@@ -656,9 +656,20 @@ def agent_chat(
     conv = get_or_create_conversation(
         db, user, conversation_id=payload.conversation_id, seed_title=payload.message
     )
-    history = payload.history or get_recent_history_for_agent(db, user, conv.id, limit=8)
+    # Prefer DB-enriched working state (exact dish/restaurant IDs, pending_action & rolling summary)
+    state = get_session_state_for_agent(db, user, conv.id, limit=12) if payload.conversation_id else None
+    history = state["history"] if (state and state["history"]) else payload.history
+    session_context = state["session_context"] if state else ""
+    pending_action = state["pending_action"] if state else None
     append_message(db, user, conv, role="user", content=payload.message)
-    result = run_genie_agent(db, user, payload.message, history)
+    result = run_genie_agent(
+        db,
+        user,
+        payload.message,
+        history,
+        session_context=session_context,
+        pending_action=pending_action,
+    )
     append_message(
         db,
         user,
@@ -669,6 +680,7 @@ def agent_chat(
         metadata={
             "steps": result.get("steps") or [],
             "dishes": result.get("dishes") or [],
+            "pending_action": result.get("pending_action"),
             "warning": result.get("warning"),
             "latency_ms": result.get("latency_ms"),
             "memory": result.get("memory"),
@@ -692,10 +704,21 @@ async def agent_chat_stream(
         conv = get_or_create_conversation(
             db, user, conversation_id=payload.conversation_id, seed_title=payload.message
         )
-        history = payload.history or get_recent_history_for_agent(db, user, conv.id, limit=8)
+        state = get_session_state_for_agent(db, user, conv.id, limit=12) if payload.conversation_id else None
+        history = state["history"] if (state and state["history"]) else payload.history
+        session_context = state["session_context"] if state else ""
+        pending_action = state["pending_action"] if state else None
         append_message(db, user, conv, role="user", content=payload.message)
         result = await asyncio.to_thread(
-            run_genie_agent, db, user, payload.message, history
+            run_genie_agent,
+            db,
+            user,
+            payload.message,
+            history,
+            6,
+            None,
+            session_context,
+            pending_action,
         )
         append_message(
             db,
@@ -707,6 +730,7 @@ async def agent_chat_stream(
             metadata={
                 "steps": result.get("steps") or [],
                 "dishes": result.get("dishes") or [],
+                "pending_action": result.get("pending_action"),
                 "warning": result.get("warning"),
                 "latency_ms": result.get("latency_ms"),
                 "memory": result.get("memory"),

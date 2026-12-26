@@ -10,7 +10,11 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.agent.genie import run_genie_agent
 from app.auth.security import resolve_user_from_token
 from app.database.session import SessionLocal
-from app.services.chat_history import append_message, get_or_create_conversation
+from app.services.chat_history import (
+    append_message,
+    get_or_create_conversation,
+    get_session_state_for_agent,
+)
 from app.services.voice import synthesize_speech, transcribe_audio
 
 ws_router = APIRouter()
@@ -104,6 +108,8 @@ async def voice_websocket(websocket: WebSocket):
                     return
 
             history = payload.get("history") or []
+            session_context = ""
+            pending_action = None
             conv_id = payload.get("conversation_id")
             conv = None
             if conv_id or kind in ("audio", "text"):
@@ -111,12 +117,26 @@ async def voice_websocket(websocket: WebSocket):
                     conv = get_or_create_conversation(
                         turn_db, turn_user, conversation_id=conv_id, seed_title=user_message
                     )
+                    if conv_id:
+                        state = get_session_state_for_agent(turn_db, turn_user, conv.id, limit=12)
+                        if state["history"]:
+                            history = state["history"]
+                        session_context = state["session_context"]
+                        pending_action = state["pending_action"]
                     append_message(turn_db, turn_user, conv, role="user", content=user_message)
                 except Exception:
                     conv = None
 
             agent_res = await asyncio.to_thread(
-                run_genie_agent, turn_db, turn_user, user_message, history, 6, cancel_event
+                run_genie_agent,
+                turn_db,
+                turn_user,
+                user_message,
+                history,
+                6,
+                cancel_event,
+                session_context,
+                pending_action,
             )
             if cancel_event.is_set() or agent_res.get("interrupted"):
                 with suppress(Exception):
@@ -134,6 +154,7 @@ async def voice_websocket(websocket: WebSocket):
                         metadata={
                             "steps": agent_res.get("steps") or [],
                             "dishes": agent_res.get("dishes") or [],
+                            "pending_action": agent_res.get("pending_action"),
                             "warning": agent_res.get("warning"),
                             "latency_ms": agent_res.get("latency_ms"),
                             "memory": agent_res.get("memory"),

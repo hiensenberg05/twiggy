@@ -140,6 +140,7 @@ export default function App() {
   const previewLockRef = useRef(false);
   const placeOrderLockRef = useRef(false);
   const activeStreamsRef = useRef<Map<string, () => void>>(new Map());
+  const convCacheRef = useRef<Map<string, ChatMessage[]>>(new Map());
   const chatAbortRef = useRef<AbortController | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -154,6 +155,9 @@ export default function App() {
   const agentBusyRef = useRef(false);
   const messagesRef = useRef<ChatMessage[]>(messages);
   messagesRef.current = messages;
+  if (activeConversationId && messages.length > 0) {
+    convCacheRef.current.set(activeConversationId, messages);
+  }
   agentBusyRef.current = isThinking || isSpeaking || Boolean(speakingMessageId);
 
   const [search, setSearch] = useState('');
@@ -769,6 +773,7 @@ export default function App() {
     setOrders([]);
     setConversations([]);
     setActiveConversationId(null);
+    convCacheRef.current.clear();
     setMemories([]);
     setMessages([WELCOME_MSG]);
     setProfile(nextProfile);
@@ -796,6 +801,7 @@ export default function App() {
     setTokens([]);
     setConversations([]);
     setActiveConversationId(null);
+    convCacheRef.current.clear();
     setMemories([]);
     setMessages([WELCOME_MSG]);
     setConfirmation(null);
@@ -803,18 +809,29 @@ export default function App() {
   };
 
   const handleSelectConversation = async (conversationId: string) => {
+    // Immediate highlight + 0ms instant switch from cache (refreshes silently from Neon)
+    setActiveConversationId(conversationId);
+    const cached = convCacheRef.current.get(conversationId);
+    if (cached) {
+      setMessages(cached.length > 0 ? cached : [WELCOME_MSG]);
+    }
     try {
       const loaded = await apiFetchConversationMessages(profile, conversationId, restaurants);
-      setActiveConversationId(conversationId);
-      setMessages(loaded.length > 0 ? loaded : [WELCOME_MSG]);
+      convCacheRef.current.set(conversationId, loaded);
+      if (activeConversationIdRef.current === conversationId) {
+        setMessages(loaded.length > 0 ? loaded : [WELCOME_MSG]);
+      }
     } catch (err) {
-      notify(err instanceof Error ? `Could not load chat: ${err.message}` : 'Failed to load chat.');
+      if (!cached) {
+        notify(err instanceof Error ? `Could not load chat: ${err.message}` : 'Failed to load chat.');
+      }
     }
   };
 
   const handleDeleteConversation = async (conversationId: string) => {
     try {
       await apiDeleteConversation(profile, conversationId);
+      convCacheRef.current.delete(conversationId);
       setConversations((prev) => prev.filter((c) => c.id !== conversationId));
       if (activeConversationId === conversationId) {
         setActiveConversationId(null);

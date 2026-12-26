@@ -67,11 +67,23 @@ def get_personalized_recommendations(
     max_spice: int | None = None,
     max_eta: int | None = None,
     limit: int = 5,
+    diet: str | None = None,
+    exclude_allergen: str | None = None,
+    sort_by: str | None = None,
     memory_signals: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     profile = get_or_create_profile(db, user)
     cart = get_or_create_cart(db, user.id)
     q_low = (query or "").strip().lower()
+    # Allow optional diet tightening (e.g. veg -> jain), NEVER relaxing a stricter profile diet!
+    diet_rank = {"jain": 4, "veg": 3, "eggetarian": 2, "nonveg": 1}
+    effective_diet = profile.diet
+    if diet and diet.strip().lower() in diet_rank:
+        req_diet = diet.strip().lower()
+        if diet_rank[req_diet] >= diet_rank.get(profile.diet.lower(), 3):
+            effective_diet = req_diet
+    elif "jain" in q_low and diet_rank.get(profile.diet.lower(), 3) <= diet_rank["jain"]:
+        effective_diet = "jain"
     if memory_signals is None:
         try:
             memory_signals = extract_memory_signals_for_user(db, user.id)
@@ -104,8 +116,13 @@ def get_personalized_recommendations(
     effective_min_spice = min_spice if min_spice is not None else (3 if wants_spicy else None)
     effective_max_spice = max_spice if max_spice is not None else (2 if wants_mild else None)
 
-    # Extra allergen mentions in the prompt text (English + Hinglish)
+    # Extra allergen mentions in explicit arg or prompt text (English + Hinglish)
     blocked_allergens = [a.lower() for a in (profile.allergens or [])]
+    if exclude_allergen:
+        for part in re.split(r"[,;/]+", str(exclude_allergen)):
+            p_clean = part.strip().lower()
+            if p_clean and p_clean not in blocked_allergens:
+                blocked_allergens.append(p_clean)
     for alg in ("peanut", "dairy", "gluten", "shellfish", "egg", "soy", "tree_nut"):
         if re.search(
             rf"\b(?:no|without|avoid|allergic to|bina|mat daalna)\s+{alg}s?\b|\b{alg}s?\s+(?:bina|mat|nahi|nhi)\b",
@@ -178,7 +195,7 @@ def get_personalized_recommendations(
         if not r:
             continue
         # Hard guardrails
-        if not check_diet_allowed(d, profile.diet):
+        if not check_diet_allowed(d, effective_diet):
             continue
         if blocked_allergens and get_allergen_conflicts(d, blocked_allergens):
             continue
@@ -339,7 +356,19 @@ def get_personalized_recommendations(
             )
         )
 
-    scored.sort(key=lambda x: x[0], reverse=True)
+    # Support explicit sorting ('cheapest' / 'price_asc' / 'rating_desc') with score default
+    eff_sort = (sort_by or "").strip().lower()
+    if not eff_sort:
+        if any(k in q_low for k in ("cheapest", "lowest price", "sabse sasta")):
+            eff_sort = "price_asc"
+        elif any(k in q_low for k in ("highest rated", "top rated", "best rated")):
+            eff_sort = "rating_desc"
+    if eff_sort == "price_asc":
+        scored.sort(key=lambda x: (x[1]["price"], -x[1]["rating"]))
+    elif eff_sort == "rating_desc":
+        scored.sort(key=lambda x: (-x[1]["rating"], x[1]["price"]))
+    else:
+        scored.sort(key=lambda x: x[0], reverse=True)
 
     # Deduplicate by base dish name so every card is distinct
     results: list[dict[str, Any]] = []

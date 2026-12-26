@@ -68,6 +68,54 @@ def _user_explicitly_asked_to_checkout(msg: str) -> bool:
     return bool(_EXPLICIT_CHECKOUT_RE.search(t))
 
 
+_GREETING_RE = re.compile(
+    r"^\s*(?:hi+|hello+|hey+|helo|namaste|good\s+(?:morning|afternoon|evening)|sup|yo)\s*[!.,?]*\s*$",
+    re.IGNORECASE,
+)
+_THANKS_BYE_RE = re.compile(
+    r"^\s*(?:ok\s+)?(?:thanks?|thank\s+you|thx|ty|shukriya|dhanyawad|bye+|goodbye|see\s+you)(?:\s+so\s+much|\s+a\s+lot)?\s*[!.,]*\s*$",
+    re.IGNORECASE,
+)
+_OFF_TOPIC_RE = re.compile(
+    r"\b(?:who\s+(?:is|'s)\s+(?:the\s+)?(?:pm|prime\s+minister|president|cm|chief\s+minister|ceo|king|queen|governor)|"
+    r"(?:what\s+is\s+)?(?:the\s+)?capital\s+of\s+[a-z\s]+|"
+    r"write\s+(?:a\s+)?(?:python|java|javascript|c\+\+|code|script|function)|"
+    r"fibonacci|weather\s+in\s+[a-z]+|stock\s+price)\b",
+    re.IGNORECASE,
+)
+_FOOD_DOMAIN_RE = re.compile(
+    r"\b(?:food|dish|meal|eat|order|cart|menu|restaurant|kitchen|biryani|dosa|paneer|"
+    r"curry|veg|jain|nonveg|allergen|peanut|budget|price|eta|spicy|mild|sweet|track|cancel)\b",
+    re.IGNORECASE,
+)
+
+
+def _match_fast_path(user_message: str, profile_dict: dict[str, Any]) -> tuple[str, str] | None:
+    """In-process zero-LLM router for stateless turns (0 tokens, <1ms, zero cross-user risk)."""
+    text = (user_message or "").strip()
+    if not text:
+        return None
+    if _GREETING_RE.match(text):
+        return (
+            "greeting",
+            f"Hi! I'm **Genie**, your Twiggy food assistant for **{profile_dict['city']}** "
+            f"({profile_dict['diet']}, default budget ₹{profile_dict['budget']}). "
+            "What would you like to eat today?",
+        )
+    if _THANKS_BYE_RE.match(text):
+        return (
+            "thanks_bye",
+            "You're welcome! Ask anytime when you're hungry or want to track an order.",
+        )
+    if _OFF_TOPIC_RE.search(text) and not _FOOD_DOMAIN_RE.search(text):
+        return (
+            "off_topic",
+            "I can only help with Twiggy food ordering, menus, dietary preferences, carts, and orders. "
+            "What would you like to eat today?",
+        )
+    return None
+
+
 def _build_system_prompt(
     user: User,
     profile_dict: dict[str, Any],
@@ -176,6 +224,56 @@ def run_genie_agent(
         "allergens": list(profile.allergens or []),
         "budget": profile.budget,
     }
+
+    # Global zero-LLM fast-path for pure greetings, thanks/bye, and obvious off-topic trivia
+    fast = _match_fast_path(user_message, profile_dict)
+    if fast is not None:
+        fast_kind, fast_reply = fast
+        trace_id: str | None = None
+        with start_observation(
+            name="genie_agent_chat",
+            as_type="span",
+            input={"message": user_message, "profile": profile_dict, "user_id": user.id},
+        ) as root_span:
+            if root_span is not None:
+                trace_id = getattr(root_span, "trace_id", None)
+                try:
+                    root_span.update(
+                        output={"reply": fast_reply, "tool_calls": 0, "warnings": []},
+                        metadata={
+                            "model_used": "fast_path",
+                            "fast_path": True,
+                            "fast_path_kind": fast_kind,
+                            "diet": profile.diet,
+                            "city": profile.city,
+                            "memory_recall_ms": 0,
+                            "memory_hits": 0,
+                            "memory_injected_tokens": 0,
+                        },
+                    )
+                except Exception:
+                    pass
+        return {
+            "reply": fast_reply,
+            "interrupted": False,
+            "trace_id": trace_id,
+            "steps": [],
+            "dishes": [],
+            "warning": None,
+            "pending_preview": None,
+            "pending_action": None,
+            "model_used": "fast_path",
+            "tool_call_count": 0,
+            "latency_ms": round((time.perf_counter() - started) * 1000),
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+            "memory": {
+                "recall_ms": 0,
+                "hits": 0,
+                "injected_tokens": 0,
+                "fallback": False,
+                "cognee_used": False,
+            },
+        }
 
     client = Groq(api_key=settings.GROQ_API_KEY, timeout=15.0, max_retries=0)
     steps: list[dict[str, Any]] = []

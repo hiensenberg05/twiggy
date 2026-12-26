@@ -4,6 +4,13 @@ Order food safely from **any MCP-capable AI assistant** (Claude Desktop, Antigra
 
 ---
 
+## Documentation & Technical Report
+
+* **Technical Report (10 pages, PDF):** [docs/Twiggy_Genie_Technical_Report.pdf](docs/Twiggy_Genie_Technical_Report.pdf) ([LaTeX source](docs/Twiggy_Genie_Technical_Report.tex))
+* **System Architecture & Trade-Offs:** [ARCHITECTURE.md](ARCHITECTURE.md)
+
+---
+
 ## Key Capabilities
 
 * **MCP-Native Commerce (`/mcp`):** 13 FastMCP Streamable HTTP tools (`search_restaurants`, `get_menu`, `get_recommendations`, `add_to_cart`, `update_cart_item`, `remove_from_cart`, `clear_cart`, `view_cart`, `preview_order`, `place_order`, `list_recent_orders`, `track_order`, `cancel_order`) with Bearer auth (`twg_live_...` or JWT).
@@ -81,6 +88,13 @@ npm run dev
 ```
 
 Open `http://localhost:5173`. API docs live at `http://127.0.0.1:8001/docs`.
+
+### 4. Combined Docker / Render Deployment
+```powershell
+docker build -t twiggy-genie .
+docker run -p 8001:8001 --env-file .env twiggy-genie
+```
+On **Render**, create a **Web Service** from this repository with **Environment: Docker** (uses root `Dockerfile`), set `APP_ENV=production` plus your `.env` secrets (`DATABASE_URL`, `JWT_SECRET_KEY`, `GROQ_API_KEY`, etc.), and set Health Check Path to `/api/health`.
 
 ---
 

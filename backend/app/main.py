@@ -1,10 +1,12 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
 import os
+from pathlib import Path
 import uuid
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router as api_router
 from app.api.voice_ws import ws_router
@@ -128,9 +130,22 @@ app.include_router(api_router)
 app.include_router(ws_router)
 app.mount("/mcp", mcp_app)
 
+FRONTEND_DIST_DIR = Path(
+    os.getenv("FRONTEND_DIST_DIR", str(Path(__file__).resolve().parents[3] / "frontend" / "dist"))
+)
+_INDEX_HTML = FRONTEND_DIST_DIR / "index.html"
+
+if _INDEX_HTML.is_file():
+    for _sub in ("assets", "images", "data"):
+        _subdir = FRONTEND_DIST_DIR / _sub
+        if _subdir.is_dir():
+            app.mount(f"/{_sub}", StaticFiles(directory=str(_subdir)), name=f"frontend_{_sub}")
+
 
 @app.get("/")
 def root():
+    if _INDEX_HTML.is_file():
+        return FileResponse(str(_INDEX_HTML))
     return {
         "service": "Twiggy Genie API & MCP Server",
         "version": "0.3.0",
@@ -140,3 +155,15 @@ def root():
         "agent_chat": "/api/agent/chat",
         "agent_chat_stream": "/api/agent/chat/stream",
     }
+
+
+@app.get("/{full_path:path}")
+def spa_fallback(full_path: str):
+    if not _INDEX_HTML.is_file() or full_path.startswith(
+        ("api/", "mcp", "docs", "redoc", "openapi.json")
+    ):
+        raise HTTPException(status_code=404, detail="Not found")
+    candidate = (FRONTEND_DIST_DIR / full_path).resolve()
+    if candidate.is_file() and FRONTEND_DIST_DIR.resolve() in candidate.parents:
+        return FileResponse(str(candidate))
+    return FileResponse(str(_INDEX_HTML))

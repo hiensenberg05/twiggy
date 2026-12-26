@@ -1,0 +1,14 @@
+.git
+.env
+.venv
+backend/.venv
+backend/.cognee_data
+backend/.pytest_cache
+.pytest_cache
+frontend/node_modules
+frontend/dist
+__pycache__
+*.pyc
+*.pyo
+docs/
+images/

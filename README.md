@@ -37,6 +37,29 @@ Full per-intent eval output: [evaluations/results.json](evaluations/results.json
 
 ---
 
+## Feature Status
+
+| Feature | Status | Notes |
+| :--- | :---: | :--- |
+| **MCP Server (`/mcp`, 13 tools)** | Live | Streamable HTTP, Bearer auth (`twg_live_...` / JWT), strict user isolation |
+| **Deterministic Guardrails** | Live | Diet, fuzzy allergen (`panner` → `Paneer`), prompt-injection sanitization, `GUARDRAIL_ASK_FIRST`, cart-bound `confirmation_id`, `> ₹2,000` gate |
+| **5-Layer Memory + Cognee Graph** | Live | Profile, transactional, order history, working-state summary, `user_memories` + Cognee v1.6.19 Knowledge Graph UI |
+| **Live Voice & Hinglish** | Live | WebSocket STT (`saaras:v4` translate) + TTS (`bulbul:v3` `en-IN`/`hi-IN`) + barge-in cancellation |
+| **Twiggy Pay Checkout** | Simulated | Interactive UPI / Card / Netbanking / COD demo gateway modal + receipt |
+| **Order Lifecycle Tracker** | Simulated | Background simulator + real-time SSE (`PLACED → DELIVERED`) + manual advance/cancel |
+| **Langfuse v5 Observability** | Live (Optional) | Traces, spans, cost, `user_feedback`, and filtered LLM-as-a-Judge |
+
+---
+
+## Test Logins & Demo Access
+
+`scripts/seed_db.py` seeds 120 restaurants and 3,000 dishes without hardcoding user credentials into the repository:
+
+* **Web App (Incognito / Fresh Tab):** Open the app and click **Sign Up** to create a test account in seconds with your chosen city, diet (`veg` / `jain` / `eggetarian` / `nonveg`), allergens, and meal budget.
+* **Automated / Dev Evaluation Token:** When `APP_ENV=development`, `POST /api/eval/token` issues a scoped test JWT for `evaluations/` scripts (blocked with `403` in `APP_ENV=production`).
+
+---
+
 ## Running Locally
 
 ### 1. Configure `.env`
@@ -123,3 +146,15 @@ twiggy/
 ├── harness.md                          # Guardrail & evaluation harness rules
 └── techstacks.md                       # Tech stack & configuration reference
 ```
+
+---
+
+## AI Usage Log
+
+| Phase / Role | Model / Tool | How It Was Used |
+| :--- | :--- | :--- |
+| **Development & Debugging** | Antigravity (Gemini) | Architecture design, FastAPI/FastMCP/React scaffolding, guardrail & memory debugging, code/security audit, pytest & benchmark suite authoring |
+| **Runtime Agent** | Groq (`openai/gpt-oss-120b` + `20b` fallback) | Natural-language tool calling, recommendation synthesis, and episodic acidity memory fallback |
+| **Voice Pipeline** | Sarvam AI (`saaras:v4` + `bulbul:v3`) | Speech-to-English translation STT and bilingual `en-IN` / `hi-IN` TTS |
+| **Knowledge Graph** | Cognee v1.6.19 (`BAAI/bge-small-en-v1.5`) | Local fastembed embeddings + graph entity/relationship extraction |
+| **Observability & Eval** | Langfuse v5 LLM-as-a-Judge | Trace-level quality scoring alongside deterministic Python assertion suites |

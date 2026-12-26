@@ -167,3 +167,16 @@ External clients (e.g., Claude Desktop) also have a Windows UTF-8 stdio bridge i
   * `evaluations/run_memory_evals.py` (`5/5` PASS, `COGNEE_ENABLED=true`)
   * `evaluations/run_multiuser_ab_eval.py` (`+20.0 pp` Hit@3 lift, `0` leaks, `0` violations)
   * `evaluations/run_20persona_calibration.py` (`45% → 60%` Hit@3, `+15.0 pp` lift, `0` violations)
+
+---
+
+## 10. Design Trade-Offs & Decisions
+
+| Decision | Chosen Approach | Alternative Considered | Trade-Off & Rationale |
+| :--- | :--- | :--- | :--- |
+| **Service Topology** | Modular Monolith (FastAPI + FastMCP) | Separate microservices for agent, MCP, and commerce | Zero network-hop latency between agent tools and SQLAlchemy guardrails; single process deployment; easy to split later via service boundaries. |
+| **Safety Enforcement** | Deterministic Python code (`commerce.py`, `genie.py`) | System-prompt-only LLM instructions | LLMs can be jailbroken or misread edge cases; code-level checks guarantee `0` diet, allergen, budget, and replay violations. |
+| **Long-Term Memory** | Hybrid Neon `user_memories` (5 ms) + Cognee Graph (`500 ms` timeout) | Pure Cognee graph search on every turn | Keeps recommendation ranking deterministic and `< 10 ms` while preserving Cognee's multi-hop semantic synthesis and Knowledge Graph visualization without blocking chat on timeouts. |
+| **Agent Orchestration** | Zero-LLM Fast-Path + Groq reactive loop (`120b` → `20b`) | Multi-node state machine (LangGraph) | Simpler debugging, lower per-turn latency (`0–1 ms` on greetings/off-topic), and fewer tokens on Groq's 8k TPM tier, while still supporting cooperative `cancel_event` and `pending_action` state slots. |
+| **Browser Auth Storage** | Tab-scoped `sessionStorage` JWT | Persistent `localStorage` | Prevents stale cross-user profile bleed in shared/demo browsers and ensures fresh tabs/incognito sessions always start cleanly at the Sign In / Sign Up gate. |
+| **Payments & Delivery** | Simulated Twiggy Pay modal + DB order simulator | Live Razorpay/Stripe & courier webhooks | Enables safe, zero-cost end-to-end testing of confirmation binding, `> ₹2,000` approval, SSE tracking, and cancellation without real financial side effects. |

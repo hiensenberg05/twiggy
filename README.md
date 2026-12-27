@@ -2,6 +2,9 @@
 
 Order food safely from **any MCP-capable AI assistant** (Claude Desktop, Antigravity, Cursor, MCP Inspector) or Twiggy's own **Genie** web app with **Live Voice** and **5-Layer Long-Term Memory**. Every dietary, allergen, budget, and checkout guardrail is enforced deterministically in **Python backend code**, backed by **Neon PostgreSQL**.
 
+> **Live Deployed App:** [https://twiggy-jsr1.onrender.com/](https://twiggy-jsr1.onrender.com/)  
+> *Note: On the live Render Free deployment, `COGNEE_ENABLED=false` due to Render's 512 MB RAM memory constraint (`fastembed` + Cognee graph engine require ~450–700 MB RAM). All 5-layer memory capabilities—cross-session preference recall, conflict overrides, recency decay, and personalized recommendation scoring—remain fully active via Neon PostgreSQL (`user_memories`). Set `COGNEE_ENABLED=true` locally or on a 2 GB+ RAM instance to enable the Cognee Knowledge Graph UI.*
+
 ---
 
 ## Documentation & Technical Report
@@ -50,8 +53,8 @@ Full per-intent eval output: [evaluations/results.json](evaluations/results.json
 | :--- | :---: | :--- |
 | **MCP Server (`/mcp`, 13 tools)** | Live | Streamable HTTP, Bearer auth (`twg_live_...` / JWT), strict user isolation |
 | **Deterministic Guardrails** | Live | Diet, fuzzy allergen (`panner` → `Paneer`), prompt-injection sanitization, `GUARDRAIL_ASK_FIRST`, cart-bound `confirmation_id`, `> ₹2,000` gate |
-| **5-Layer Memory + Cognee Graph** | Live | Profile, transactional, order history, working-state summary, `user_memories` + Cognee v1.6.19 Knowledge Graph UI |
-| **Live Voice & Hinglish** | Live | WebSocket STT (`saaras:v4` translate) + TTS (`bulbul:v3` `en-IN`/`hi-IN`) + barge-in cancellation |
+| **5-Layer Memory + Cognee Graph** | Live (Postgres) / Optional (Cognee) | Profile, transactional, order history, working-state summary, and `user_memories` live on all tiers; Cognee Knowledge Graph UI is disabled on Render Free (`COGNEE_ENABLED=false`) due to the 512 MB RAM limit |
+| **Live Voice & Hinglish** | Live | WebSocket STT (`saaras:v4` `translit`) + TTS (`bulbul:v3` `en-IN`/`hi-IN`) + per-turn Hinglish language matching + barge-in cancellation |
 | **Twiggy Pay Checkout** | Simulated | Interactive UPI / Card / Netbanking / COD demo gateway modal + receipt |
 | **Order Lifecycle Tracker** | Simulated | Background simulator + real-time SSE (`PLACED → DELIVERED`) + manual advance/cancel |
 | **Langfuse v5 Observability** | Live (Optional) | Traces, spans, cost, `user_feedback`, and filtered LLM-as-a-Judge |

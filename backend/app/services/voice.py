@@ -27,12 +27,19 @@ _sarvam_client = httpx.Client(
 
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 _HINGLISH_MARKERS = re.compile(
-    r"\b(hai|hain|nahi|nhi|kya|bhai|yaar|chahiye|chaiye|pasand|teekha|tikha|meetha|halka|"
-    r"bina|mangwa|bhejo|karo|kardo|karna|karein|karen|aaj|abhi|yeh|ye|woh|wo|mera|meri|aap|aapka|aapke|"
-    r"tum|aur|mein|tak|se\s+kam|ke\s+andar|ke\s+liye|accha|bahut|thoda|zyada|kam|bilkul|zaroor|"
-    r"wala|rahe|raha|liye|khana|milega|batao|bataye|theek|thik|sahi|ji|haan|han)\b",
+    r"\b(hai|hain|nahi|nhi|kya|bhai|yaar|chahiye|chaiye|chaye|pasand|teekha|theekha|tikha|meetha|halka|"
+    r"bina|mangwa|mangwao|bhejo|karo|kro|kardo|karna|karein|karen|aaj|abhi|yeh|ye|woh|wo|mera|meri|aap|aapka|aapke|"
+    r"mein|tak|se\s+kam|ke\s+andar|ke\s+liye|accha|achha|badhiya|bahut|thoda|zyada|kam|bilkul|zaroor|"
+    r"wala|rahe|raha|liye|khana|milega|batao|btao|bataye|theek|thik|sahi|ji|haan|han|kuch|kuchh|"
+    r"dikhao|dikhado|dedo|sasta|jaldi|mat|kaise|kitna|kitne)\b",
     re.IGNORECASE,
 )
+
+
+def is_hinglish_or_hindi(text: str) -> bool:
+    """Return True if the user text contains Devanagari or Hinglish/Hindi markers."""
+    t = text or ""
+    return bool(_DEVANAGARI_RE.search(t) or _HINGLISH_MARKERS.search(t))
 
 
 def detect_speech_language(text: str) -> str:

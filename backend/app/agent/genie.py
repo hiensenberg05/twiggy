@@ -20,6 +20,7 @@ from app.models.entities import User
 from app.services.chat_history import extract_pending_action
 from app.services.commerce import get_or_create_profile
 from app.services.memory import recall_user_memories, spawn_remember_task
+from app.services.voice import is_hinglish_or_hindi
 from app.tracing import flush_traces, record_score, start_observation
 
 
@@ -121,6 +122,7 @@ def _build_system_prompt(
     profile_dict: dict[str, Any],
     memory_block: str = "",
     session_context: str = "",
+    reply_in_hinglish: bool = False,
 ) -> str:
     mem_section = ""
     if memory_block:
@@ -163,6 +165,13 @@ def _build_system_prompt(
         "10. STRICT DOMAIN SCOPE: You are ONLY a Twiggy food ordering assistant. If the user asks anything unrelated to food, dishes, restaurants, dietary preferences, allergies, carts, orders, or their Twiggy taste memories (e.g., politics, trivia, coding, math, news, weather, general knowledge), politely decline in ONE short sentence and redirect back to ordering food. NEVER answer off-topic questions.\n"
         "11. ASK BEFORE ADDING: When a user asks for recommendations, ideas, or 'what should I eat?', NEVER call add_to_cart or preview_order. Present the top 2–3 safe options clearly and ask which dish they would like to add to their cart first.\n"
         "12. ORDER TRACKING: When a user asks 'track my order', 'payment done', 'where is my food', or 'past orders' without an order_id, call `list_recent_orders` immediately — NEVER call `preview_order` for tracking requests."
+        + (
+            "\n\nCRITICAL TURN LANGUAGE OVERRIDE: The user's CURRENT message is in Hinglish/Hindi. "
+            "Ignore the English language of earlier chat history and write your ENTIRE reply in natural, friendly Hinglish (Roman script, e.g., 'Bilkul! Yeh rahe 3 badhiya options ₹400 ke andar:' or 'Koi baat nahi, aapko teekha pasand hai ya halka?'). "
+            "Do NOT reply in pure English."
+            if reply_in_hinglish
+            else ""
+        )
     )
 
 
@@ -311,7 +320,13 @@ def run_genie_agent(
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
-                "content": _build_system_prompt(user, profile_dict, recalled["prompt_block"], session_context),
+                "content": _build_system_prompt(
+                    user,
+                    profile_dict,
+                    recalled["prompt_block"],
+                    session_context,
+                    reply_in_hinglish=is_hinglish_or_hindi(user_message),
+                ),
             }
         ]
         for h in (history or [])[-12:]:

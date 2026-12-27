@@ -27,9 +27,10 @@ _sarvam_client = httpx.Client(
 
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 _HINGLISH_MARKERS = re.compile(
-    r"\b(hai|hain|nahi|nhi|kya|bhai|yaar|chahiye|pasand|teekha|tikha|meetha|halka|"
-    r"bina|mangwa|bhejo|karo|kardo|karna|aaj|abhi|yeh|ye|woh|wo|mera|meri|aap|aapka|"
-    r"tum|aur|mein|tak|se\s+kam|ke\s+andar|accha|bahut|thoda|zyada|kam|bilkul|wala)\b",
+    r"\b(hai|hain|nahi|nhi|kya|bhai|yaar|chahiye|chaiye|pasand|teekha|tikha|meetha|halka|"
+    r"bina|mangwa|bhejo|karo|kardo|karna|karein|karen|aaj|abhi|yeh|ye|woh|wo|mera|meri|aap|aapka|aapke|"
+    r"tum|aur|mein|tak|se\s+kam|ke\s+andar|ke\s+liye|accha|bahut|thoda|zyada|kam|bilkul|zaroor|"
+    r"wala|rahe|raha|liye|khana|milega|batao|bataye|theek|thik|sahi|ji|haan|han)\b",
     re.IGNORECASE,
 )
 
@@ -90,8 +91,9 @@ def transcribe_audio(
         ext = "mp3"
     safe_filename = filename if filename and "." in filename else f"recording.{ext}"
 
-    # Prefer Sarvam saaras:v4 with mode="translate" so Hindi/Hinglish speech outputs clean English text
-    # (no Devanagari clutter in chat bubbles). Gracefully falls back to configured STT model if unavailable.
+    # Use Sarvam saaras:v4 with mode="translit" so Hindi/Hinglish speech stays in natural Hinglish
+    # (Roman script, preserving the user's chosen language) instead of translating to English.
+    # Gracefully falls back to configured STT model if unavailable.
     t0 = time.perf_counter()
     headers = {"api-subscription-key": settings.SARVAM_API_KEY}
 
@@ -104,7 +106,7 @@ def transcribe_audio(
             resp = _sarvam_client.post(
                 SARVAM_STT_URL,
                 headers=headers,
-                data={"model": "saaras:v4", "mode": "translate"},
+                data={"model": "saaras:v4", "mode": "translit"},
                 files={"file": (safe_filename, audio_bytes, clean_ctype)},
             )
             if resp.status_code != 200:
@@ -125,9 +127,8 @@ def transcribe_audio(
             )
         payload = resp.json()
         transcript = (payload.get("transcript") or "").strip()
-        # Keep display text clean English/Latin; detect original spoken language when available
-        detected_lang = payload.get("language_code") or "en-IN"
-        if _DEVANAGARI_RE.search(transcript):
+        raw_lang = payload.get("language_code") or ""
+        if raw_lang.startswith("hi") or _DEVANAGARI_RE.search(transcript) or _HINGLISH_MARKERS.search(transcript):
             detected_lang = "hi-IN"
         else:
             detected_lang = "en-IN"
